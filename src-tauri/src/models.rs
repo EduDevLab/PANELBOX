@@ -12,6 +12,10 @@ fn default_bg_blur_val() -> i64 {
     20
 }
 
+fn default_accent_color_val() -> String {
+    "#3b82f6".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Library {
@@ -37,6 +41,7 @@ pub struct Comic {
     pub page_count: i64,
     pub current_page: i64,
     pub status: String,
+    pub is_favorite: bool,
     pub file_size: i64,
     pub last_read_at: Option<String>,
     pub created_at: String,
@@ -84,6 +89,8 @@ pub struct AppSettings {
     pub single_issue_bg_image: String,
     #[serde(default = "default_bg_blur_val")]
     pub reader_bg_blur: i64,
+    #[serde(default = "default_accent_color_val")]
+    pub accent_color: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -107,29 +114,59 @@ pub struct StatsSummary {
     pub unread_comics: i64,
     pub overall_completion_percent: f64,
     pub total_saved_panels: i64,
+    pub total_favorites: i64,
     pub by_library: Vec<LibraryStat>,
 }
 
+/// Portable UI/reader settings stored in JSON backup (no machine-specific disk paths).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PortableSettings {
+    #[serde(default = "default_fit_mode_val")]
+    pub default_fit_mode: String,
+    #[serde(default = "default_grid_zoom_val")]
+    pub grid_zoom: i64,
+    #[serde(default = "default_bg_blur_val")]
+    pub reader_bg_blur: i64,
+    #[serde(default = "default_accent_color_val")]
+    pub accent_color: String,
+}
+
+/// Path-free library structure + stats snapshot.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackupLibrary {
     pub name: String,
-    pub path: String,
     #[serde(default)]
-    pub background_image: Option<String>,
+    pub subfolders: Vec<String>,
+    #[serde(default)]
+    pub comic_count: i64,
+    #[serde(default)]
+    pub completed_count: i64,
+    #[serde(default)]
+    pub comics: Vec<BackupComic>,
 }
 
+/// Path-free comic statistics & progress matched by comic title on import.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackupComic {
-    pub file_path: String,
-    pub library_name: Option<String>,
-    pub relative_dir: String,
     pub title: String,
+    #[serde(default)]
+    pub library_name: Option<String>,
+    #[serde(default)]
+    pub relative_dir: String,
+    #[serde(default)]
     pub format: String,
+    #[serde(default)]
     pub page_count: i64,
+    #[serde(default)]
     pub current_page: i64,
+    #[serde(default)]
     pub status: String,
+    #[serde(default)]
+    pub is_favorite: bool,
+    #[serde(default)]
     pub last_read_at: Option<String>,
 }
 
@@ -138,8 +175,9 @@ pub struct BackupComic {
 pub struct BackupPanel {
     pub comic_title: String,
     pub page_number: i64,
-    pub file_path: String,
+    #[serde(default)]
     pub subfolder: String,
+    #[serde(default)]
     pub label: String,
     pub created_at: String,
 }
@@ -151,21 +189,27 @@ pub struct BackupPayload {
     pub app_name: String,
     pub app_version: String,
     pub exported_at: String,
-    pub settings: AppSettings,
+    pub settings: PortableSettings,
     pub stats_summary: StatsSummary,
+    #[serde(default)]
     pub libraries: Vec<BackupLibrary>,
+    #[serde(default)]
+    pub single_issues: Vec<BackupComic>,
+    #[serde(default)]
+    pub favorites: Vec<String>,
+    /// Legacy flat comics field (accepted on import for backward compatibility, omitted on v3 export)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub comics: Vec<BackupComic>,
+    #[serde(default)]
     pub saved_panels: Vec<BackupPanel>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportReport {
-    pub libraries_imported: usize,
-    pub libraries_existing: usize,
-    pub comics_updated: usize,
-    pub comics_skipped: usize,
-    pub panels_imported: usize,
+    pub comics_matched_now: usize,
+    pub comics_queued_for_future_scan: usize,
+    pub favorites_restored: usize,
     pub settings_restored: bool,
 }
 

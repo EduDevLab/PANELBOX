@@ -23,6 +23,7 @@ export interface Comic {
   pageCount: number;
   currentPage: number;
   status: ComicStatus;
+  isFavorite: boolean;
   fileSize: number;
   lastReadAt: string | null;
   createdAt: string;
@@ -58,6 +59,7 @@ export interface AppSettings {
   gridZoom: number;
   singleIssueBgImage: string;
   readerBgBlur: number;
+  accentColor: string;
 }
 
 export interface LibraryStat {
@@ -77,15 +79,14 @@ export interface StatsSummary {
   unreadComics: number;
   overallCompletionPercent: number;
   totalSavedPanels: number;
+  totalFavorites: number;
   byLibrary: LibraryStat[];
 }
 
 export interface ImportReport {
-  librariesImported: number;
-  librariesExisting: number;
-  comicsUpdated: number;
-  comicsSkipped: number;
-  panelsImported: number;
+  comicsMatchedNow: number;
+  comicsQueuedForFutureScan: number;
+  favoritesRestored: number;
   settingsRestored: boolean;
 }
 

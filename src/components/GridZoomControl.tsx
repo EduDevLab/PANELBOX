@@ -37,7 +37,7 @@ export function GridZoomControl() {
           step={5}
           value={gridZoom}
           onChange={(e) => setGridZoom(Number(e.target.value))}
-          className="w-20 accent-indigo-500 h-1 cursor-pointer"
+          className="w-20 accent-accent h-1 cursor-pointer"
           title={`Cover size: ${gridZoom}% (also Ctrl + Wheel)`}
         />
 
@@ -68,7 +68,7 @@ export function GridZoomControl() {
           <div className="absolute right-0 top-full mt-1.5 z-30 bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl p-3 w-52 space-y-2.5">
             <div className="flex items-center justify-between text-[11px]">
               <span className="font-medium text-zinc-300">Cover Zoom Size</span>
-              <span className="font-mono text-indigo-400">{gridZoom}%</span>
+              <span className="font-mono text-accent-text">{gridZoom}%</span>
             </div>
 
             <div className="grid grid-cols-4 gap-1">
@@ -81,7 +81,7 @@ export function GridZoomControl() {
                   }}
                   className={`py-1.5 rounded-md text-xs font-medium border transition-colors ${
                     Math.abs(gridZoom - p.value) <= 5
-                      ? "bg-indigo-600/20 border-indigo-500 text-indigo-300"
+                      ? "bg-accent-soft border-accent text-accent-text"
                       : "bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-100"
                   }`}
                 >

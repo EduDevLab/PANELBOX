@@ -10,6 +10,7 @@ import {
   Plus,
   RefreshCw,
   Settings,
+  Star,
   Trash2,
   Check,
   X,
@@ -98,7 +99,7 @@ export function Sidebar() {
         {/* Brand */}
         <div className="px-4 h-14 flex items-center gap-2.5 border-b border-zinc-800/70">
           <div className="w-7 h-7 rounded-lg bg-zinc-900 border border-zinc-700/70 p-1 grid grid-cols-2 grid-rows-2 gap-0.5 shrink-0">
-            <div className="bg-indigo-500 rounded-[2px]" />
+            <div className="bg-accent rounded-[2px]" />
             <div className="bg-zinc-200 rounded-[2px]" />
             <div className="col-span-2 bg-zinc-200 rounded-[2px]" />
           </div>
@@ -111,12 +112,12 @@ export function Sidebar() {
         <div className="p-3">
           <button
             onClick={() => void openSingleIssueFile()}
-            className="w-full flex items-center justify-center gap-2 px-3 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium rounded-lg transition-colors shadow-sm"
+            className="w-full flex items-center justify-center gap-2 px-3 py-2 bg-accent hover:bg-accent-hover text-accent-fg text-xs font-medium rounded-lg transition-colors shadow-sm"
             title="Open a standalone comic file (Ctrl+O)"
           >
             <FilePlus2 className="w-3.5 h-3.5" />
             Open Single Issue
-            <span className="ml-auto text-[10px] text-indigo-200/80 font-mono">
+            <span className="ml-auto text-[10px] opacity-75 font-mono">
               Ctrl+O
             </span>
           </button>
@@ -134,6 +135,24 @@ export function Sidebar() {
           >
             <BookOpen className="w-4 h-4 shrink-0" />
             <span>Single Issues</span>
+          </button>
+
+          <button
+            onClick={() => setView({ type: "favorites" })}
+            className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors ${
+              view.type === "favorites"
+                ? "bg-zinc-800/90 text-zinc-100"
+                : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/40"
+            }`}
+          >
+            <Star
+              className={`w-4 h-4 shrink-0 ${
+                view.type === "favorites"
+                  ? "text-amber-400 fill-amber-400"
+                  : ""
+              }`}
+            />
+            <span>Favorites</span>
           </button>
 
           <button
@@ -192,7 +211,7 @@ export function Sidebar() {
                         if (e.key === "Escape") setRenamingId(null);
                       }}
                       autoFocus
-                      className="flex-1 min-w-0 bg-zinc-950 text-xs text-zinc-100 px-2 py-1 rounded border border-indigo-500 focus:outline-none"
+                      className="flex-1 min-w-0 bg-zinc-950 text-xs text-zinc-100 px-2 py-1 rounded border border-accent focus:outline-none"
                     />
                     <button
                       onClick={() => void confirmRename(lib.id)}
@@ -224,7 +243,7 @@ export function Sidebar() {
                 >
                   <Folder
                     className={`w-4 h-4 shrink-0 ${
-                      isActive ? "text-indigo-400" : "text-zinc-500"
+                      isActive ? "text-accent-text" : "text-zinc-500"
                     }`}
                   />
                   <span className="truncate flex-1">{lib.name}</span>
@@ -241,7 +260,7 @@ export function Sidebar() {
                       }}
                       className={`p-1 rounded hover:bg-zinc-700 ${
                         lib.backgroundImage
-                          ? "text-indigo-400"
+                          ? "text-accent-text"
                           : "text-zinc-400 hover:text-zinc-100"
                       }`}
                       title="Set reader background image"
@@ -255,7 +274,7 @@ export function Sidebar() {
                     >
                       <RefreshCw
                         className={`w-3 h-3 ${
-                          scanningId === lib.id ? "animate-spin text-indigo-400" : ""
+                          scanningId === lib.id ? "animate-spin text-accent-text" : ""
                         }`}
                       />
                     </button>

@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { FolderOpen, Image as ImageIcon, Save, Trash2 } from "lucide-react";
+import { Check, FolderOpen, Image as ImageIcon, Palette, Save, Trash2 } from "lucide-react";
 import { api, singleIssueBgUrl } from "../../services/api";
 import { useAppStore } from "../../stores/useAppStore";
 import type { FitMode } from "../../types/models";
+import { ACCENT_PRESETS } from "../../utils/theme";
 
 const SHORTCUTS = [
   { keys: "Ctrl + Wheel", desc: "Zoom in/out (in Reader or Main Menu grid)" },
@@ -28,6 +29,7 @@ export function SettingsView() {
   const settings = useAppStore((s) => s.settings);
   const bgBust = useAppStore((s) => s.bgBust);
   const bumpBgBust = useAppStore((s) => s.bumpBgBust);
+  const setAccentColor = useAppStore((s) => s.setAccentColor);
   const refreshSettings = useAppStore((s) => s.refreshSettings);
   const notify = useAppStore((s) => s.notify);
 
@@ -40,6 +42,7 @@ export function SettingsView() {
     settings.singleIssueBgImage
   );
   const [readerBgBlur, setReaderBgBlur] = useState(settings.readerBgBlur);
+  const [accentHex, setAccentHex] = useState(settings.accentColor);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -48,7 +51,15 @@ export function SettingsView() {
     setGridZoom(settings.gridZoom);
     setSingleIssueBgImage(settings.singleIssueBgImage);
     setReaderBgBlur(settings.readerBgBlur);
+    setAccentHex(settings.accentColor);
   }, [settings]);
+
+  const handleSelectAccent = (hex: string) => {
+    setAccentHex(hex);
+    if (/^#[0-9a-fA-F]{6}$/.test(hex)) {
+      setAccentColor(hex);
+    }
+  };
 
   const handleBrowsePanelsDir = async () => {
     const selected = await openDialog({
@@ -82,10 +93,11 @@ export function SettingsView() {
           gridZoom,
           singleIssueBgImage: selected,
           readerBgBlur,
+          accentColor: accentHex,
         });
         await refreshSettings();
         bumpBgBust();
-        notify("Updated default Single Issue reader background", "success");
+        notify("Updated default Single Issue background", "success");
       } catch (err) {
         notify(`Failed to save background: ${String(err)}`, "error");
       }
@@ -101,6 +113,7 @@ export function SettingsView() {
         gridZoom,
         singleIssueBgImage: "",
         readerBgBlur,
+        accentColor: accentHex,
       });
       await refreshSettings();
       bumpBgBust();
@@ -120,6 +133,9 @@ export function SettingsView() {
         gridZoom,
         singleIssueBgImage: singleIssueBgImage.trim(),
         readerBgBlur,
+        accentColor: /^#[0-9a-fA-F]{6}$/.test(accentHex)
+          ? accentHex
+          : settings.accentColor,
       });
       await refreshSettings();
       bumpBgBust();
@@ -136,7 +152,7 @@ export function SettingsView() {
       <header className="px-6 py-4 border-b border-zinc-800/80 shrink-0">
         <h1 className="text-sm font-semibold text-zinc-100">Settings</h1>
         <p className="text-[11px] text-zinc-500 mt-0.5">
-          Configure reader backgrounds, main menu zoom, panel capture destination, and reader behavior
+          Customize accent color, blurred reader & menu backgrounds, cover zoom, and panel capture
         </p>
       </header>
 
@@ -145,17 +161,95 @@ export function SettingsView() {
           onSubmit={handleSave}
           className="bg-zinc-900/70 border border-zinc-800/80 rounded-xl p-5 space-y-6"
         >
-          {/* Default Single Issue Reader Background */}
+          {/* Accent Color Picker */}
           <div className="space-y-3">
             <div className="flex items-center justify-between">
               <div>
-                <label className="block text-xs font-medium text-zinc-200">
-                  Default Single Issue Reader Background
+                <label className="flex items-center gap-1.5 text-xs font-medium text-zinc-200">
+                  <Palette className="w-3.5 h-3.5 text-accent-text" />
+                  Accent Color
                 </label>
                 <p className="text-[11px] text-zinc-500 mt-0.5">
-                  Shown blurred behind standalone Single Issues. If cleared, the reader background is pure black. Per-library backgrounds can be set from each library.
+                  Pick a preset or choose any custom color for buttons, progress bars, highlights, and selection frames.
                 </p>
               </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {ACCENT_PRESETS.map((preset) => {
+                const selected =
+                  accentHex.toLowerCase() === preset.hex.toLowerCase();
+                return (
+                  <button
+                    key={preset.hex}
+                    type="button"
+                    onClick={() => handleSelectAccent(preset.hex)}
+                    title={preset.name}
+                    style={{ backgroundColor: preset.hex }}
+                    className={`w-7 h-7 rounded-full flex items-center justify-center transition-transform hover:scale-110 ${
+                      selected
+                        ? "ring-2 ring-white ring-offset-2 ring-offset-zinc-900 scale-110"
+                        : "ring-1 ring-white/15"
+                    }`}
+                  >
+                    {selected && (
+                      <Check
+                        className="w-3.5 h-3.5"
+                        style={{
+                          color:
+                            preset.hex === "#e4e4e7" ||
+                            preset.hex === "#84cc16" ||
+                            preset.hex === "#f59e0b"
+                              ? "#09090b"
+                              : "#ffffff",
+                        }}
+                      />
+                    )}
+                  </button>
+                );
+              })}
+
+              {/* Custom color picker */}
+              <div className="flex items-center gap-2 ml-2 pl-3 border-l border-zinc-800">
+                <label className="relative cursor-pointer inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-zinc-950 border border-zinc-800 hover:border-zinc-700 text-xs text-zinc-300">
+                  <span
+                    className="w-4 h-4 rounded-sm border border-white/20 shrink-0"
+                    style={{ backgroundColor: accentHex }}
+                  />
+                  <span>Custom</span>
+                  <input
+                    type="color"
+                    value={
+                      /^#[0-9a-fA-F]{6}$/.test(accentHex) ? accentHex : "#3b82f6"
+                    }
+                    onChange={(e) => handleSelectAccent(e.target.value)}
+                    className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
+                  />
+                </label>
+
+                <input
+                  type="text"
+                  value={accentHex}
+                  onChange={(e) => handleSelectAccent(e.target.value)}
+                  maxLength={7}
+                  className="w-20 bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1.5 text-xs font-mono text-zinc-200 focus:outline-none focus:border-accent"
+                  placeholder="#3b82f6"
+                />
+              </div>
+            </div>
+          </div>
+
+          <hr className="border-zinc-800/80" />
+
+          {/* Default Single Issue Reader & Menu Background */}
+          <div className="space-y-3">
+            <div>
+              <label className="block text-xs font-medium text-zinc-200">
+                Default Single Issue Background (Reader & Menu)
+              </label>
+              <p className="text-[11px] text-zinc-500 mt-0.5">
+                Shown blurred behind standalone Single Issues in the reader and Single Issues menu. If cleared, pure black is used. Per-library backgrounds can be set from each library or directly inside the reader.
+              </p>
             </div>
 
             {/* Live blurred preview */}
@@ -213,7 +307,7 @@ export function SettingsView() {
             <div className="pt-1">
               <div className="flex items-center justify-between text-xs mb-1.5">
                 <span className="text-zinc-400">Background Blur Strength</span>
-                <span className="font-mono text-[11px] text-indigo-400">
+                <span className="font-mono text-[11px] text-accent-text">
                   {readerBgBlur}px
                 </span>
               </div>
@@ -224,7 +318,7 @@ export function SettingsView() {
                 step={2}
                 value={readerBgBlur}
                 onChange={(e) => setReaderBgBlur(Number(e.target.value))}
-                className="w-full accent-indigo-500 h-1.5 cursor-pointer"
+                className="w-full accent-accent h-1.5 cursor-pointer"
               />
             </div>
           </div>
@@ -237,7 +331,7 @@ export function SettingsView() {
               <label className="block text-xs font-medium text-zinc-200">
                 Main Menu Cover Zoom Size
               </label>
-              <span className="text-xs font-mono text-indigo-400">
+              <span className="text-xs font-mono text-accent-text">
                 {gridZoom}%
               </span>
             </div>
@@ -248,7 +342,7 @@ export function SettingsView() {
               step={5}
               value={gridZoom}
               onChange={(e) => setGridZoom(Number(e.target.value))}
-              className="w-full accent-indigo-500 h-1.5 cursor-pointer"
+              className="w-full accent-accent h-1.5 cursor-pointer"
             />
             <div className="flex flex-wrap gap-1.5">
               {ZOOM_PRESETS.map((p) => (
@@ -258,7 +352,7 @@ export function SettingsView() {
                   onClick={() => setGridZoom(p.value)}
                   className={`px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors ${
                     Math.abs(gridZoom - p.value) <= 5
-                      ? "bg-indigo-600/20 border-indigo-500 text-indigo-300"
+                      ? "bg-accent-soft border-accent text-accent-text"
                       : "bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200"
                   }`}
                 >
@@ -280,7 +374,7 @@ export function SettingsView() {
                 type="text"
                 value={panelsBaseDir}
                 onChange={(e) => setPanelsBaseDir(e.target.value)}
-                className="flex-1 bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-xs text-zinc-100 focus:outline-none focus:border-indigo-500"
+                className="flex-1 bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-xs text-zinc-100 focus:outline-none focus:border-accent"
               />
               <button
                 type="button"
@@ -314,7 +408,7 @@ export function SettingsView() {
                   onClick={() => setDefaultFitMode(opt.id)}
                   className={`text-left p-3 rounded-lg border transition-colors ${
                     defaultFitMode === opt.id
-                      ? "bg-indigo-600/15 border-indigo-500 text-zinc-100"
+                      ? "bg-accent-soft border-accent text-zinc-100"
                       : "bg-zinc-950 border-zinc-800 text-zinc-400 hover:border-zinc-700"
                   }`}
                 >
@@ -329,7 +423,7 @@ export function SettingsView() {
             <button
               type="submit"
               disabled={saving}
-              className="inline-flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-medium rounded-lg transition-colors"
+              className="inline-flex items-center gap-1.5 px-4 py-2 bg-accent hover:bg-accent-hover disabled:opacity-50 text-accent-fg text-xs font-medium rounded-lg transition-colors"
             >
               <Save className="w-3.5 h-3.5" />
               {saving ? "Saving..." : "Save Settings"}

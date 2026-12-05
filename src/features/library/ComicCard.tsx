@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { BookOpen, CheckCircle2, FileText, MoreVertical, RotateCcw, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { BookOpen, CheckCircle2, FileText, MoreVertical, RotateCcw, Star, Trash2 } from "lucide-react";
 import { api, thumbUrl } from "../../services/api";
 import { useAppStore } from "../../stores/useAppStore";
 import type { Comic, ComicStatus } from "../../types/models";
@@ -18,6 +18,25 @@ export function ComicCard({ comic, isSingleIssue, onMutated }: ComicCardProps) {
 
   const [imgError, setImgError] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [isFav, setIsFav] = useState(comic.isFavorite);
+
+  useEffect(() => {
+    setIsFav(comic.isFavorite);
+  }, [comic.isFavorite]);
+
+  const handleToggleFavorite = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setMenuOpen(false);
+    setIsFav((prev) => !prev);
+    try {
+      const updated = await api.toggleFavorite(comic.id);
+      setIsFav(updated.isFavorite);
+      onMutated();
+    } catch (err) {
+      setIsFav(comic.isFavorite);
+      notify(`Failed to toggle favorite: ${String(err)}`, "error");
+    }
+  };
 
   const progressPct =
     comic.status === "completed"
@@ -57,17 +76,18 @@ export function ComicCard({ comic, isSingleIssue, onMutated }: ComicCardProps) {
       className="group relative flex flex-col cursor-pointer select-none"
     >
       {/* Cover container */}
-      <div className="relative aspect-[2/3] w-full rounded-lg overflow-hidden bg-zinc-900 border border-zinc-800/90 group-hover:border-indigo-500/70 transition-all duration-200 shadow-md group-hover:shadow-indigo-950/30">
+      <div className="relative aspect-[2/3] w-full rounded-lg overflow-hidden bg-zinc-950 ring-1 ring-zinc-800/90 group-hover:ring-accent transition-all duration-200 shadow-md">
         {!imgError ? (
           <img
             src={thumbUrl(comic.id, thumbBust)}
             alt={comic.title}
             loading="lazy"
+            decoding="async"
             onError={() => setImgError(true)}
-            className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+            className="absolute inset-0 w-full h-full object-contain bg-black transition-transform duration-300 group-hover:scale-[1.03]"
           />
         ) : (
-          <div className="w-full h-full flex flex-col items-center justify-center p-4 text-center bg-gradient-to-b from-zinc-900 to-zinc-950">
+          <div className="absolute inset-0 w-full h-full flex flex-col items-center justify-center p-4 text-center bg-gradient-to-b from-zinc-900 to-zinc-950">
             {comic.format === "pdf" ? (
               <FileText className="w-9 h-9 text-zinc-600 mb-2" />
             ) : (
@@ -84,12 +104,29 @@ export function ComicCard({ comic, isSingleIssue, onMutated }: ComicCardProps) {
           {comic.format}
         </span>
 
-        {/* Completed badge */}
-        {comic.status === "completed" && (
-          <span className="absolute top-2 right-2 p-1 rounded-full bg-emerald-500/90 text-zinc-950 shadow">
-            <CheckCircle2 className="w-3 h-3" />
-          </span>
-        )}
+        {/* Top-right badges: Favorite Star + Completed */}
+        <div className="absolute top-2 right-2 flex items-center gap-1">
+          <button
+            onClick={(e) => void handleToggleFavorite(e)}
+            className={`p-1 rounded-full backdrop-blur-xs border transition-all ${
+              isFav
+                ? "bg-black/75 border-amber-400/50 text-amber-400 opacity-100"
+                : "bg-black/65 border-white/10 text-zinc-300 hover:text-amber-300 opacity-0 group-hover:opacity-100"
+            }`}
+            title={isFav ? "Remove from Favorites" : "Add to Favorites"}
+          >
+            <Star className={`w-3 h-3 ${isFav ? "fill-amber-400" : ""}`} />
+          </button>
+
+          {comic.status === "completed" && (
+            <span
+              className="p-1 rounded-full bg-emerald-500/90 text-zinc-950 shadow"
+              title="Completed"
+            >
+              <CheckCircle2 className="w-3 h-3" />
+            </span>
+          )}
+        </div>
 
         {/* Quick context menu button */}
         <button
@@ -109,6 +146,17 @@ export function ComicCard({ comic, isSingleIssue, onMutated }: ComicCardProps) {
             onClick={(e) => e.stopPropagation()}
             className="absolute bottom-10 right-2 z-20 w-40 bg-zinc-900 border border-zinc-700 rounded-lg shadow-xl py-1 text-xs"
           >
+            <button
+              onClick={(e) => void handleToggleFavorite(e)}
+              className="w-full flex items-center gap-2 px-3 py-1.5 text-zinc-200 hover:bg-zinc-800"
+            >
+              <Star
+                className={`w-3.5 h-3.5 ${
+                  isFav ? "text-amber-400 fill-amber-400" : "text-zinc-400"
+                }`}
+              />
+              {isFav ? "Unfavorite" : "Add to Favorites"}
+            </button>
             {comic.status !== "completed" && (
               <button
                 onClick={(e) => void handleSetStatus(e, "completed")}
@@ -144,7 +192,7 @@ export function ComicCard({ comic, isSingleIssue, onMutated }: ComicCardProps) {
           <div className="absolute bottom-0 inset-x-0 h-1 bg-zinc-950/80">
             <div
               className={`h-full transition-all ${
-                comic.status === "completed" ? "bg-emerald-500" : "bg-indigo-500"
+                comic.status === "completed" ? "bg-emerald-500" : "bg-accent"
               }`}
               style={{ width: `${progressPct}%` }}
             />

@@ -116,7 +116,7 @@ export function PanelCropPopover({
               }
             }}
             placeholder="e.g. Batman/Covers or leave empty"
-            className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-indigo-500"
+            className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-accent"
           />
 
           {suggestions.length > 0 && (
@@ -128,7 +128,7 @@ export function PanelCropPopover({
                   onClick={() => setSubfolder(sf)}
                   className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] border transition-colors ${
                     subfolder === sf
-                      ? "bg-indigo-600/20 border-indigo-500/50 text-indigo-300"
+                      ? "bg-accent-soft border-accent-border text-accent-text"
                       : "bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200"
                   }`}
                 >
@@ -155,7 +155,7 @@ export function PanelCropPopover({
               }
             }}
             placeholder={`Auto: ${comicTitle.slice(0, 22)}_p${String(pageNumber).padStart(3, "0")}`}
-            className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-indigo-500"
+            className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-accent"
           />
         </div>
 
@@ -199,7 +199,7 @@ export function PanelCropPopover({
           <button
             type="submit"
             disabled={saving}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-medium rounded-lg transition-colors"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-accent hover:bg-accent-hover disabled:opacity-50 text-accent-fg text-xs font-medium rounded-lg transition-colors"
           >
             <Check className="w-3.5 h-3.5" />
             {saving ? "Saving..." : "Save Panel"}

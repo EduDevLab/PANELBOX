@@ -1,7 +1,64 @@
+use std::cmp::Ordering;
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 use std::process::Command;
+
+/// True natural alphanumeric comparison that compares numeric runs by value
+/// (ignoring leading zeros so "01.jpg" properly sorts before "002.jpg").
+pub fn natural_cmp(a: &str, b: &str) -> Ordering {
+    let mut ia = a.chars().peekable();
+    let mut ib = b.chars().peekable();
+
+    loop {
+        match (ia.peek(), ib.peek()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(&ca), Some(&cb)) if ca.is_ascii_digit() && cb.is_ascii_digit() => {
+                let mut na = String::new();
+                while let Some(&c) = ia.peek() {
+                    if c.is_ascii_digit() {
+                        na.push(c);
+                        ia.next();
+                    } else {
+                        break;
+                    }
+                }
+                let mut nb = String::new();
+                while let Some(&c) = ib.peek() {
+                    if c.is_ascii_digit() {
+                        nb.push(c);
+                        ib.next();
+                    } else {
+                        break;
+                    }
+                }
+
+                let sa = na.trim_start_matches('0');
+                let sb = nb.trim_start_matches('0');
+                let cmp = sa.len().cmp(&sb.len()).then_with(|| sa.cmp(sb));
+                if cmp != Ordering::Equal {
+                    return cmp;
+                }
+                // Tie-breaker: fewer leading zeros first
+                let len_cmp = na.len().cmp(&nb.len());
+                if len_cmp != Ordering::Equal {
+                    return len_cmp;
+                }
+            }
+            (Some(&ca), Some(&cb)) => {
+                ia.next();
+                ib.next();
+                let la = ca.to_ascii_lowercase();
+                let lb = cb.to_ascii_lowercase();
+                if la != lb {
+                    return la.cmp(&lb);
+                }
+            }
+        }
+    }
+}
 
 pub fn detect_format(path: &Path) -> Option<String> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
@@ -57,7 +114,7 @@ pub fn list_archive_pages(path: &Path, format: &str) -> Result<Vec<String>, Stri
         "pdf" => return Ok(Vec::new()),
         other => return Err(format!("Unsupported archive format: {other}")),
     };
-    entries.sort_by(|a, b| natord::compare_ignore_case(a, b));
+    entries.sort_by(|a, b| natural_cmp(a, b));
     Ok(entries)
 }
 
@@ -203,4 +260,35 @@ fn read_7z_page(path: &Path, entry_name: &str) -> Result<Vec<u8>, String> {
         ));
     }
     Ok(out.stdout)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::natural_cmp;
+
+    #[test]
+    fn sorts_mixed_zero_padded_pages_correctly() {
+        let mut pages = vec![
+            "002.jpg",
+            "010.jpg",
+            "01.jpg",
+            "003.jpg",
+            "100.jpg",
+            "2.jpg",
+            "000.jpg",
+        ];
+        pages.sort_by(|a, b| natural_cmp(a, b));
+        assert_eq!(
+            pages,
+            vec![
+                "000.jpg",
+                "01.jpg",
+                "2.jpg",
+                "002.jpg",
+                "003.jpg",
+                "010.jpg",
+                "100.jpg"
+            ]
+        );
+    }
 }

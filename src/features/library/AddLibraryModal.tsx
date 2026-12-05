@@ -110,7 +110,7 @@ export function AddLibraryModal({ onClose }: AddLibraryModalProps) {
                 value={path}
                 onChange={(e) => setPath(e.target.value)}
                 placeholder="/path/to/your/comics"
-                className="flex-1 bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-indigo-500"
+                className="flex-1 bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-accent"
               />
               <button
                 type="button"
@@ -133,7 +133,7 @@ export function AddLibraryModal({ onClose }: AddLibraryModalProps) {
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g. Daredevil, Batman, Indies..."
               autoFocus
-              className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-indigo-500"
+              className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-accent"
             />
             <p className="text-[11px] text-zinc-500 mt-1.5">
               Choose any display name you want — independent of the folder name on disk.
@@ -150,7 +150,7 @@ export function AddLibraryModal({ onClose }: AddLibraryModalProps) {
                 value={bgPath}
                 onChange={(e) => setBgPath(e.target.value)}
                 placeholder="Leave empty for pure black"
-                className="flex-1 bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-xs text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-indigo-500"
+                className="flex-1 bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-xs text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-accent"
               />
               <button
                 type="button"
@@ -183,7 +183,7 @@ export function AddLibraryModal({ onClose }: AddLibraryModalProps) {
             <button
               type="submit"
               disabled={isSaving}
-              className="px-4 py-2 text-xs font-medium bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded-lg transition-colors"
+              className="px-4 py-2 text-xs font-medium bg-accent hover:bg-accent-hover disabled:opacity-50 text-accent-fg rounded-lg transition-colors"
             >
               {isSaving ? "Scanning..." : "Add Library"}
             </button>

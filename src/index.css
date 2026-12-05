@@ -1,5 +1,14 @@
 @import "tailwindcss";
 
+@theme {
+  --color-accent: var(--accent, #3b82f6);
+  --color-accent-hover: var(--accent-hover, #60a5fa);
+  --color-accent-soft: var(--accent-soft, rgba(59, 130, 246, 0.16));
+  --color-accent-border: var(--accent-border, rgba(59, 130, 246, 0.5));
+  --color-accent-text: var(--accent-text, #60a5fa);
+  --color-accent-fg: var(--accent-fg, #ffffff);
+}
+
 @layer base {
   html,
   body,
