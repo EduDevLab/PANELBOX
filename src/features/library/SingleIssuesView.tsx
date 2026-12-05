@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BookOpen, FilePlus2, Image as ImageIcon, Search, X } from "lucide-react";
-import { api } from "../../services/api";
+import { api, singleIssueBgUrl } from "../../services/api";
 import { useAppStore } from "../../stores/useAppStore";
 import type { Comic } from "../../types/models";
 import { ComicCard } from "./ComicCard";
@@ -17,6 +17,8 @@ export function SingleIssuesView() {
   const openSingleIssueFile = useAppStore((s) => s.openSingleIssueFile);
   const gridZoom = useAppStore((s) => s.settings.gridZoom);
   const singleIssueBgImage = useAppStore((s) => s.settings.singleIssueBgImage);
+  const readerBgBlur = useAppStore((s) => s.settings.readerBgBlur);
+  const bgBust = useAppStore((s) => s.bgBust);
   const setGridZoom = useAppStore((s) => s.setGridZoom);
   const setView = useAppStore((s) => s.setView);
   const notify = useAppStore((s) => s.notify);
@@ -25,7 +27,12 @@ export function SingleIssuesView() {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [loading, setLoading] = useState(true);
+  const [bgError, setBgError] = useState(false);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setBgError(false);
+  }, [singleIssueBgImage, bgBust]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -62,8 +69,21 @@ export function SingleIssuesView() {
   };
 
   return (
-    <div className="flex-1 flex flex-col min-w-0 h-full">
-      <header className="px-6 py-3.5 border-b border-zinc-800/80 flex flex-wrap items-center gap-3 justify-between shrink-0">
+    <div className="flex-1 flex flex-col min-w-0 h-full relative bg-black overflow-hidden">
+      {singleIssueBgImage && !bgError && (
+        <div className="pointer-events-none absolute inset-0 overflow-hidden z-0">
+          <img
+            src={singleIssueBgUrl(bgBust)}
+            alt=""
+            onError={() => setBgError(true)}
+            style={{ filter: `blur(${readerBgBlur}px)` }}
+            className="w-full h-full object-cover scale-110"
+          />
+          <div className="absolute inset-0 bg-black/68" />
+        </div>
+      )}
+
+      <header className="relative z-10 px-6 py-3.5 border-b border-zinc-800/80 flex flex-wrap items-center gap-3 justify-between shrink-0 bg-black/65 backdrop-blur-md">
         <div>
           <h1 className="text-sm font-semibold text-zinc-100">Single Issues</h1>
           <p className="text-[11px] text-zinc-500 mt-0.5">
@@ -79,7 +99,7 @@ export function SingleIssuesView() {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search issues..."
-              className="w-40 bg-zinc-900 border border-zinc-800 rounded-lg pl-8 pr-7 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-indigo-500"
+              className="w-40 bg-zinc-900 border border-zinc-800 rounded-lg pl-8 pr-7 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-accent"
             />
             {search && (
               <button
@@ -113,10 +133,10 @@ export function SingleIssuesView() {
             onClick={() => setView({ type: "settings" })}
             className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 border rounded-lg text-xs font-medium transition-colors ${
               singleIssueBgImage
-                ? "bg-indigo-600/15 border-indigo-500/50 text-indigo-300 hover:bg-indigo-600/25"
+                ? "bg-accent-soft border-accent-border text-accent-text hover:opacity-90"
                 : "bg-zinc-900 hover:bg-zinc-800 border-zinc-800 text-zinc-300"
             }`}
-            title="Configure default Single Issue reader background in Settings"
+            title="Configure default Single Issue background in Settings"
           >
             <ImageIcon className="w-3.5 h-3.5" />
             Background
@@ -124,7 +144,7 @@ export function SingleIssuesView() {
         </div>
       </header>
 
-      <div ref={scrollContainerRef} className="flex-1 overflow-y-auto p-6">
+      <div ref={scrollContainerRef} className="relative z-10 flex-1 overflow-y-auto p-6">
         {loading ? (
           <div className="grid gap-5" style={gridStyle}>
             {Array.from({ length: 6 }).map((_, i) => (
@@ -145,7 +165,7 @@ export function SingleIssuesView() {
             </p>
             <button
               onClick={() => void openSingleIssueFile()}
-              className="mt-5 inline-flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium rounded-lg transition-colors"
+              className="mt-5 inline-flex items-center gap-2 px-4 py-2 bg-accent hover:bg-accent-hover text-accent-fg text-xs font-medium rounded-lg transition-colors"
             >
               <FilePlus2 className="w-4 h-4" />
               Open Comic File

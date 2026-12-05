@@ -1,22 +1,22 @@
 use crate::db::{
-    browse_library_conn, build_backup_payload, get_comic_by_id_conn, get_settings_conn,
-    get_stats_summary_conn, list_libraries_conn, list_saved_panels_conn, row_to_comic,
-    save_settings_conn, AppState,
+    apply_portable_settings_conn, browse_library_conn, build_backup_payload, get_comic_by_id_conn,
+    get_settings_conn, get_stats_summary_conn, list_libraries_conn, list_saved_panels_conn,
+    normalize_title_key, row_to_comic, save_settings_conn, AppState, COMIC_SELECT_COLS,
 };
-use crate::formats::{detect_format, read_archive_page};
+use crate::formats::{detect_format, natural_cmp, read_archive_page};
 use crate::imaging::{
     crop_and_save_panel_png, delete_thumbnail, sanitize_filename, sanitize_subfolder,
     save_thumbnail_from_raw, unique_panel_path,
 };
 use crate::models::{
-    AppSettings, BackupPayload, Comic, ImportReport, Library, LibraryBrowseResult, SavedPanel,
-    ScanReport, StatsSummary,
+    AppSettings, BackupComic, BackupPayload, Comic, ImportReport, Library, LibraryBrowseResult,
+    SavedPanel, ScanReport, StatsSummary,
 };
 use crate::protocol::get_or_load_pages;
 use base64::Engine;
 use chrono::Utc;
-use rusqlite::{params, Connection, OptionalExtension};
-use std::collections::HashSet;
+use rusqlite::{params, OptionalExtension};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use tauri::State;
@@ -203,7 +203,6 @@ fn scan_library_internal(state: &AppState, library_id: i64) -> Result<ScanReport
     let mut discovered = Vec::new();
     let mut found_paths = HashSet::new();
 
-    // Fast metadata-only directory walk (never opens ZIP/RAR archives during scan!)
     for entry in WalkDir::new(&root)
         .follow_links(false)
         .into_iter()
@@ -276,9 +275,17 @@ fn scan_library_internal(state: &AppState, library_id: i64) -> Result<ScanReport
                 .map_err(|e| e.to_string())?;
             let mut insert_stmt = tx
                 .prepare_cached(
-                    "INSERT INTO comics (library_id, file_path, relative_dir, title, format, page_count, current_page, status, file_size, created_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, 0, 0, 'unread', ?6, ?7)",
+                    "INSERT INTO comics (library_id, file_path, relative_dir, title, format, page_count, current_page, status, is_favorite, file_size, last_read_at, created_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                 )
+                .map_err(|e| e.to_string())?;
+            let mut pending_stmt = tx
+                .prepare_cached(
+                    "SELECT page_count, current_page, status, is_favorite, last_read_at FROM pending_imported_stats WHERE title_key = ?1",
+                )
+                .map_err(|e| e.to_string())?;
+            let mut del_pending_stmt = tx
+                .prepare_cached("DELETE FROM pending_imported_stats WHERE title_key = ?1")
                 .map_err(|e| e.to_string())?;
 
             for item in discovered {
@@ -299,6 +306,23 @@ fn scan_library_internal(state: &AppState, library_id: i64) -> Result<ScanReport
                         ])
                         .map_err(|e| e.to_string())?;
                 } else {
+                    // Check if imported JSON had queued stats for a comic with the same name
+                    let key = normalize_title_key(&item.title);
+                    let pending: Option<(i64, i64, String, i64, Option<String>)> = pending_stmt
+                        .query_row(params![key], |r| {
+                            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+                        })
+                        .optional()
+                        .map_err(|e| e.to_string())?;
+
+                    let (page_count, current_page, status, is_fav, last_read_at) =
+                        if let Some(p) = pending {
+                            let _ = del_pending_stmt.execute(params![key]);
+                            p
+                        } else {
+                            (0, 0, "unread".to_string(), 0, None)
+                        };
+
                     insert_stmt
                         .execute(params![
                             library_id,
@@ -306,7 +330,12 @@ fn scan_library_internal(state: &AppState, library_id: i64) -> Result<ScanReport
                             item.relative_dir,
                             item.title,
                             item.format,
+                            page_count,
+                            current_page,
+                            status,
+                            is_fav,
                             item.file_size,
+                            last_read_at,
                             now
                         ])
                         .map_err(|e| e.to_string())?;
@@ -314,7 +343,6 @@ fn scan_library_internal(state: &AppState, library_id: i64) -> Result<ScanReport
             }
         }
 
-        // Remove comics in this library that no longer exist on disk
         let existing_in_lib: Vec<(i64, String)> = {
             let mut stmt = tx
                 .prepare("SELECT id, file_path FROM comics WHERE library_id = ?1")
@@ -381,14 +409,10 @@ pub async fn list_single_issues(
     let app_state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let conn = app_state.db.lock().map_err(|_| "DB lock poisoned")?;
-        let mut stmt = conn
-            .prepare(
-                "SELECT id, library_id, file_path, relative_dir, title, format, page_count, current_page, status, file_size, last_read_at, created_at
-                 FROM comics
-                 WHERE library_id IS NULL
-                 ORDER BY COALESCE(last_read_at, created_at) DESC",
-            )
-            .map_err(|e| e.to_string())?;
+        let sql = format!(
+            "SELECT {COMIC_SELECT_COLS} FROM comics WHERE library_id IS NULL ORDER BY COALESCE(last_read_at, created_at) DESC"
+        );
+        let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
 
         let q = search.trim().to_ascii_lowercase();
         let comics: Vec<Comic> = stmt
@@ -403,6 +427,64 @@ pub async fn list_single_issues(
             })
             .collect();
         Ok(comics)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn list_favorites(
+    state: State<'_, AppState>,
+    search: String,
+    status_filter: String,
+) -> Result<Vec<Comic>, String> {
+    let app_state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = app_state.db.lock().map_err(|_| "DB lock poisoned")?;
+        let sql = format!(
+            "SELECT {COMIC_SELECT_COLS} FROM comics WHERE is_favorite = 1 ORDER BY COALESCE(last_read_at, created_at) DESC"
+        );
+        let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+
+        let q = search.trim().to_ascii_lowercase();
+        let mut comics: Vec<Comic> = stmt
+            .query_map([], row_to_comic)
+            .map_err(|e| e.to_string())?
+            .filter_map(Result::ok)
+            .filter(|c| {
+                let status_ok =
+                    status_filter.is_empty() || status_filter == "all" || c.status == status_filter;
+                let search_ok = q.is_empty()
+                    || c.title.to_ascii_lowercase().contains(&q)
+                    || c.relative_dir.to_ascii_lowercase().contains(&q);
+                status_ok && search_ok
+            })
+            .collect();
+        comics.sort_by(|a, b| natural_cmp(&a.title, &b.title));
+        Ok(comics)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn toggle_favorite(
+    state: State<'_, AppState>,
+    comic_id: i64,
+) -> Result<Comic, String> {
+    let app_state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = app_state.db.lock().map_err(|_| "DB lock poisoned")?;
+        let mut comic =
+            get_comic_by_id_conn(&conn, comic_id)?.ok_or_else(|| "Comic not found".to_string())?;
+        let next_fav = !comic.is_favorite;
+        conn.execute(
+            "UPDATE comics SET is_favorite = ?1 WHERE id = ?2",
+            params![if next_fav { 1 } else { 0 }, comic_id],
+        )
+        .map_err(|e| e.to_string())?;
+        comic.is_favorite = next_fav;
+        Ok(comic)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -447,10 +529,44 @@ pub async fn open_single_issue(
                     .map(|m| m.len() as i64)
                     .unwrap_or(0);
                 let now = Utc::now().to_rfc3339();
+
+                // Apply any queued imported stats matching this comic title
+                let key = normalize_title_key(&title);
+                let pending: Option<(i64, i64, String, i64, Option<String>)> = conn
+                    .query_row(
+                        "SELECT page_count, current_page, status, is_favorite, last_read_at FROM pending_imported_stats WHERE title_key = ?1",
+                        params![key],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                    )
+                    .optional()
+                    .map_err(|e| e.to_string())?;
+
+                let (page_count, current_page, status, is_fav, last_read_at) =
+                    if let Some(p) = pending {
+                        let _ = conn.execute(
+                            "DELETE FROM pending_imported_stats WHERE title_key = ?1",
+                            params![key],
+                        );
+                        (p.0, p.1, p.2, p.3, p.4.or_else(|| Some(now.clone())))
+                    } else {
+                        (0, 0, "unread".to_string(), 0, Some(now.clone()))
+                    };
+
                 conn.execute(
-                    "INSERT INTO comics (library_id, file_path, relative_dir, title, format, page_count, current_page, status, file_size, last_read_at, created_at)
-                     VALUES (NULL, ?1, '', ?2, ?3, 0, 0, 'unread', ?4, ?5, ?5)",
-                    params![file_path_str, title, format, file_size, now],
+                    "INSERT INTO comics (library_id, file_path, relative_dir, title, format, page_count, current_page, status, is_favorite, file_size, last_read_at, created_at)
+                     VALUES (NULL, ?1, '', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                    params![
+                        file_path_str,
+                        title,
+                        format,
+                        page_count,
+                        current_page,
+                        status,
+                        is_fav,
+                        file_size,
+                        last_read_at,
+                        now
+                    ],
                 )
                 .map_err(|e| format!("Failed to register single issue: {e}"))?;
                 conn.last_insert_rowid()
@@ -688,7 +804,7 @@ pub async fn list_panel_subfolders(state: State<'_, AppState>) -> Result<Vec<Str
                 }
             }
         }
-        folders.sort_by(|a, b| natord::compare_ignore_case(a, b));
+        folders.sort_by(|a, b| natural_cmp(a, b));
         Ok(folders)
     })
     .await
@@ -979,177 +1095,149 @@ pub async fn import_backup_json(
             .map_err(|e| format!("Invalid Panelbox backup JSON file: {e}"))?;
 
         let mut report = ImportReport {
-            libraries_imported: 0,
-            libraries_existing: 0,
-            comics_updated: 0,
-            comics_skipped: 0,
-            panels_imported: 0,
+            comics_matched_now: 0,
+            comics_queued_for_future_scan: 0,
+            favorites_restored: 0,
             settings_restored: false,
         };
 
-        let mut libs_to_scan = Vec::new();
-        {
-            let conn = app_state.db.lock().map_err(|_| "DB lock poisoned")?;
-            save_settings_conn(&conn, &payload.settings)?;
-            report.settings_restored = true;
+        let fav_keys: HashSet<String> = payload
+            .favorites
+            .iter()
+            .map(|t| normalize_title_key(t))
+            .collect();
 
-            let now = Utc::now().to_rfc3339();
-            for lib in &payload.libraries {
-                let existing: Option<i64> = conn
-                    .query_row(
-                        "SELECT id FROM libraries WHERE path = ?1",
-                        params![lib.path],
-                        |r| r.get(0),
-                    )
-                    .optional()
-                    .map_err(|e| e.to_string())?;
-
-                if let Some(id) = existing {
-                    conn.execute(
-                        "UPDATE libraries SET name = ?1, background_image = COALESCE(?2, background_image) WHERE id = ?3",
-                        params![lib.name, lib.background_image, id],
-                    )
-                    .map_err(|e| e.to_string())?;
-                    report.libraries_existing += 1;
-                    if Path::new(&lib.path).is_dir() {
-                        libs_to_scan.push(id);
-                    }
-                } else {
-                    conn.execute(
-                        "INSERT INTO libraries (name, path, background_image, created_at) VALUES (?1, ?2, ?3, ?4)",
-                        params![lib.name, lib.path, lib.background_image, now],
-                    )
-                    .map_err(|e| e.to_string())?;
-                    let id = conn.last_insert_rowid();
-                    report.libraries_imported += 1;
-                    if Path::new(&lib.path).is_dir() {
-                        libs_to_scan.push(id);
-                    }
+        // Collect all comics from v3 libraries + single_issues + legacy flat comics array
+        let mut all_backup_comics: Vec<BackupComic> = Vec::new();
+        for lib in &payload.libraries {
+            for mut c in lib.comics.clone() {
+                if c.library_name.is_none() {
+                    c.library_name = Some(lib.name.clone());
                 }
+                all_backup_comics.push(c);
             }
         }
+        all_backup_comics.extend(payload.single_issues.clone());
+        all_backup_comics.extend(payload.comics.clone());
 
-        for lib_id in libs_to_scan {
-            let _ = scan_library_internal(&app_state, lib_id);
+        let mut conn = app_state.db.lock().map_err(|_| "DB lock poisoned")?;
+
+        // 1. Restore portable UI & reader settings (never overwrites local machine disk paths)
+        apply_portable_settings_conn(&conn, &payload.settings)?;
+        report.settings_restored = true;
+
+        // 2. Build title lookup index of comics currently in DB
+        let existing_comics: Vec<(i64, String, Option<String>, String)> = {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT c.id, c.title, l.name, c.relative_dir
+                     FROM comics c
+                     LEFT JOIN libraries l ON l.id = c.library_id",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+                .map_err(|e| e.to_string())?
+                .filter_map(Result::ok)
+                .collect();
+            rows
+        };
+
+        let mut by_title_key: HashMap<String, Vec<(i64, Option<String>, String)>> = HashMap::new();
+        for (cid, title, lib_name, rel_dir) in existing_comics {
+            by_title_key
+                .entry(normalize_title_key(&title))
+                .or_default()
+                .push((cid, lib_name, rel_dir));
         }
 
-        {
-            let conn = app_state.db.lock().map_err(|_| "DB lock poisoned")?;
-            let now = Utc::now().to_rfc3339();
+        // 3. Apply stats to matching comic names immediately, or queue for when folders are added later
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
 
-            for bc in &payload.comics {
-                let target_id = find_matching_comic_id(&conn, bc)?;
+        for bc in all_backup_comics {
+            let key = normalize_title_key(&bc.title);
+            if key.is_empty() {
+                continue;
+            }
+            let is_fav = bc.is_favorite || fav_keys.contains(&key);
+            let valid_status = match bc.status.as_str() {
+                "completed" | "reading" | "unread" => bc.status.as_str(),
+                _ => "unread",
+            };
 
-                if let Some(cid) = target_id {
-                    conn.execute(
+            let matched_ids = find_matching_ids_by_name(&by_title_key, &key, &bc);
+
+            if !matched_ids.is_empty() {
+                for cid in matched_ids {
+                    tx.execute(
                         "UPDATE comics
                          SET current_page = ?1,
                              page_count = CASE WHEN page_count = 0 THEN ?2 ELSE page_count END,
                              status = ?3,
-                             last_read_at = COALESCE(?4, last_read_at)
-                         WHERE id = ?5",
+                             is_favorite = CASE WHEN ?4 = 1 THEN 1 ELSE is_favorite END,
+                             last_read_at = COALESCE(?5, last_read_at)
+                         WHERE id = ?6",
                         params![
                             bc.current_page,
                             bc.page_count,
-                            bc.status,
+                            valid_status,
+                            if is_fav { 1 } else { 0 },
                             bc.last_read_at,
                             cid
                         ],
                     )
                     .map_err(|e| e.to_string())?;
-                    report.comics_updated += 1;
-                } else if bc.library_name.is_none() && Path::new(&bc.file_path).is_file() {
-                    let file_size = fs::metadata(&bc.file_path)
-                        .map(|m| m.len() as i64)
-                        .unwrap_or(0);
-                    conn.execute(
-                        "INSERT OR IGNORE INTO comics (library_id, file_path, relative_dir, title, format, page_count, current_page, status, file_size, last_read_at, created_at)
-                         VALUES (NULL, ?1, '', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                        params![
-                            bc.file_path,
-                            bc.title,
-                            bc.format,
-                            bc.page_count,
-                            bc.current_page,
-                            bc.status,
-                            file_size,
-                            bc.last_read_at,
-                            now
-                        ],
-                    )
-                    .map_err(|e| e.to_string())?;
-                    report.comics_updated += 1;
-                } else {
-                    report.comics_skipped += 1;
+                    report.comics_matched_now += 1;
+                    if is_fav {
+                        report.favorites_restored += 1;
+                    }
                 }
-            }
-
-            for bp in &payload.saved_panels {
-                let exists: bool = conn
-                    .query_row(
-                        "SELECT COUNT(*) FROM saved_panels WHERE file_path = ?1",
-                        params![bp.file_path],
-                        |r| r.get::<_, i64>(0),
-                    )
-                    .map(|n| n > 0)
-                    .unwrap_or(false);
-                if !exists {
-                    conn.execute(
-                        "INSERT INTO saved_panels (comic_id, comic_title, page_number, file_path, subfolder, label, created_at)
-                         VALUES (NULL, ?1, ?2, ?3, ?4, ?5, ?6)",
-                        params![
-                            bp.comic_title,
-                            bp.page_number,
-                            bp.file_path,
-                            bp.subfolder,
-                            bp.label,
-                            bp.created_at
-                        ],
-                    )
-                    .map_err(|e| e.to_string())?;
-                    report.panels_imported += 1;
-                }
+            } else if bc.current_page > 0 || valid_status != "unread" || is_fav {
+                // Queue so when the user adds/scans their folders on a fresh PC, matching titles auto-restore!
+                tx.execute(
+                    "INSERT OR REPLACE INTO pending_imported_stats (title_key, page_count, current_page, status, is_favorite, last_read_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![
+                        key,
+                        bc.page_count,
+                        bc.current_page,
+                        valid_status,
+                        if is_fav { 1 } else { 0 },
+                        bc.last_read_at
+                    ],
+                )
+                .map_err(|e| e.to_string())?;
+                report.comics_queued_for_future_scan += 1;
             }
         }
 
+        tx.commit().map_err(|e| e.to_string())?;
         Ok(report)
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
-fn find_matching_comic_id(
-    conn: &Connection,
-    bc: &crate::models::BackupComic,
-) -> Result<Option<i64>, String> {
-    if let Some(id) = conn
-        .query_row(
-            "SELECT id FROM comics WHERE file_path = ?1",
-            params![bc.file_path],
-            |r| r.get::<_, i64>(0),
-        )
-        .optional()
-        .map_err(|e| e.to_string())?
-    {
-        return Ok(Some(id));
+fn find_matching_ids_by_name(
+    by_title_key: &HashMap<String, Vec<(i64, Option<String>, String)>>,
+    key: &str,
+    bc: &BackupComic,
+) -> Vec<i64> {
+    let Some(candidates) = by_title_key.get(key) else {
+        return Vec::new();
+    };
+    if candidates.len() == 1 {
+        return vec![candidates[0].0];
     }
-
-    if let Some(lib_name) = &bc.library_name {
-        if let Some(id) = conn
-            .query_row(
-                "SELECT c.id FROM comics c
-                 JOIN libraries l ON l.id = c.library_id
-                 WHERE l.name = ?1 AND c.relative_dir = ?2 AND c.title = ?3
-                 LIMIT 1",
-                params![lib_name, bc.relative_dir, bc.title],
-                |r| r.get::<_, i64>(0),
-            )
-            .optional()
-            .map_err(|e| e.to_string())?
-        {
-            return Ok(Some(id));
-        }
+    // Prefer exact library name + subfolder match if duplicates exist
+    let exact: Vec<i64> = candidates
+        .iter()
+        .filter(|(_, lib, rel)| lib.as_deref() == bc.library_name.as_deref() && rel == &bc.relative_dir)
+        .map(|(id, _, _)| *id)
+        .collect();
+    if !exact.is_empty() {
+        return exact;
     }
-
-    Ok(None)
+    // Otherwise apply to all comics sharing the exact same title
+    candidates.iter().map(|(id, _, _)| *id).collect()
 }

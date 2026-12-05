@@ -1,10 +1,11 @@
+use crate::formats::natural_cmp;
 use crate::models::{
     AppSettings, BackupComic, BackupLibrary, BackupPanel, BackupPayload, Comic, FolderItem,
-    Library, LibraryBrowseResult, LibraryStat, SavedPanel, StatsSummary,
+    Library, LibraryBrowseResult, LibraryStat, PortableSettings, SavedPanel, StatsSummary,
 };
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tokio::sync::Semaphore;
@@ -15,6 +16,15 @@ pub struct AppState {
     pub cache_dir: Arc<PathBuf>,
     pub page_index_cache: Arc<Mutex<HashMap<i64, Vec<String>>>>,
     pub thumb_semaphore: Arc<Semaphore>,
+}
+
+pub fn normalize_title_key(title: &str) -> String {
+    title
+        .trim()
+        .to_ascii_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 pub fn default_panels_dir() -> String {
@@ -55,6 +65,7 @@ pub fn init_db(db_path: &Path) -> Result<Connection, String> {
             page_count INTEGER NOT NULL DEFAULT 0,
             current_page INTEGER NOT NULL DEFAULT 0,
             status TEXT NOT NULL DEFAULT 'unread',
+            is_favorite INTEGER NOT NULL DEFAULT 0,
             file_size INTEGER NOT NULL DEFAULT 0,
             last_read_at TEXT NULL,
             created_at TEXT NOT NULL
@@ -78,28 +89,23 @@ pub fn init_db(db_path: &Path) -> Result<Connection, String> {
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL
         );
+
+        -- Queued stats from an imported JSON backup for comics not yet scanned on this machine
+        CREATE TABLE IF NOT EXISTS pending_imported_stats (
+            title_key TEXT PRIMARY KEY,
+            page_count INTEGER NOT NULL DEFAULT 0,
+            current_page INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'unread',
+            is_favorite INTEGER NOT NULL DEFAULT 0,
+            last_read_at TEXT NULL
+        );
         ",
     )
     .map_err(|e| format!("Failed to initialize DB schema: {e}"))?;
 
-    // Safe migration for existing databases created before background_image was added
-    let has_bg_col: bool = conn
-        .prepare("PRAGMA table_info(libraries)")
-        .and_then(|mut stmt| {
-            let names: Vec<String> = stmt
-                .query_map([], |r| r.get::<_, String>(1))?
-                .filter_map(Result::ok)
-                .collect();
-            Ok(names.iter().any(|n| n == "background_image"))
-        })
-        .unwrap_or(false);
-
-    if !has_bg_col {
-        let _ = conn.execute(
-            "ALTER TABLE libraries ADD COLUMN background_image TEXT NULL",
-            [],
-        );
-    }
+    // Safe column migrations for existing DBs
+    ensure_column(&conn, "libraries", "background_image", "TEXT NULL");
+    ensure_column(&conn, "comics", "is_favorite", "INTEGER NOT NULL DEFAULT 0");
 
     // Seed default settings if absent
     let panels_default = default_panels_dir();
@@ -128,9 +134,35 @@ pub fn init_db(db_path: &Path) -> Result<Connection, String> {
         [],
     )
     .map_err(|e| format!("Failed to seed reader_bg_blur: {e}"))?;
+    conn.execute(
+        "INSERT OR IGNORE INTO app_settings (key, value) VALUES ('accent_color', '#3b82f6')",
+        [],
+    )
+    .map_err(|e| format!("Failed to seed accent_color: {e}"))?;
 
     Ok(conn)
 }
+
+fn ensure_column(conn: &Connection, table: &str, column: &str, col_def: &str) {
+    let pragma = format!("PRAGMA table_info({table})");
+    let exists: bool = conn
+        .prepare(&pragma)
+        .and_then(|mut stmt| {
+            let names: Vec<String> = stmt
+                .query_map([], |r| r.get::<_, String>(1))?
+                .filter_map(Result::ok)
+                .collect();
+            Ok(names.iter().any(|n| n == column))
+        })
+        .unwrap_or(false);
+
+    if !exists {
+        let alter = format!("ALTER TABLE {table} ADD COLUMN {column} {col_def}");
+        let _ = conn.execute(&alter, []);
+    }
+}
+
+pub const COMIC_SELECT_COLS: &str = "id, library_id, file_path, relative_dir, title, format, page_count, current_page, status, is_favorite, file_size, last_read_at, created_at";
 
 pub fn row_to_comic(row: &rusqlite::Row<'_>) -> rusqlite::Result<Comic> {
     Ok(Comic {
@@ -143,9 +175,10 @@ pub fn row_to_comic(row: &rusqlite::Row<'_>) -> rusqlite::Result<Comic> {
         page_count: row.get(6)?,
         current_page: row.get(7)?,
         status: row.get(8)?,
-        file_size: row.get(9)?,
-        last_read_at: row.get(10)?,
-        created_at: row.get(11)?,
+        is_favorite: row.get::<_, i64>(9)? != 0,
+        file_size: row.get(10)?,
+        last_read_at: row.get(11)?,
+        created_at: row.get(12)?,
     })
 }
 
@@ -155,6 +188,7 @@ pub fn get_settings_conn(conn: &Connection) -> Result<AppSettings, String> {
     let mut grid_zoom: i64 = 100;
     let mut single_issue_bg_image = String::new();
     let mut reader_bg_blur: i64 = 20;
+    let mut accent_color = "#3b82f6".to_string();
 
     let mut stmt = conn
         .prepare("SELECT key, value FROM app_settings")
@@ -178,6 +212,12 @@ pub fn get_settings_conn(conn: &Connection) -> Result<AppSettings, String> {
                     reader_bg_blur = v.clamp(0, 48);
                 }
             }
+            "accent_color" => {
+                let s = row.1.trim();
+                if s.starts_with('#') && s.len() == 7 {
+                    accent_color = s.to_string();
+                }
+            }
             _ => {}
         }
     }
@@ -188,6 +228,7 @@ pub fn get_settings_conn(conn: &Connection) -> Result<AppSettings, String> {
         grid_zoom,
         single_issue_bg_image,
         reader_bg_blur,
+        accent_color,
     })
 }
 
@@ -199,6 +240,13 @@ pub fn save_settings_conn(conn: &Connection, settings: &AppSettings) -> Result<(
     };
     let grid_zoom = settings.grid_zoom.clamp(50, 200).to_string();
     let bg_blur = settings.reader_bg_blur.clamp(0, 48).to_string();
+    let accent = if settings.accent_color.trim().starts_with('#')
+        && settings.accent_color.trim().len() == 7
+    {
+        settings.accent_color.trim().to_string()
+    } else {
+        "#3b82f6".to_string()
+    };
 
     conn.execute(
         "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('panels_base_dir', ?1)",
@@ -225,7 +273,24 @@ pub fn save_settings_conn(conn: &Connection, settings: &AppSettings) -> Result<(
         params![bg_blur],
     )
     .map_err(|e| e.to_string())?;
+    conn.execute(
+        "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('accent_color', ?1)",
+        params![accent],
+    )
+    .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+pub fn apply_portable_settings_conn(
+    conn: &Connection,
+    portable: &PortableSettings,
+) -> Result<(), String> {
+    let mut current = get_settings_conn(conn)?;
+    current.default_fit_mode = portable.default_fit_mode.clone();
+    current.grid_zoom = portable.grid_zoom;
+    current.reader_bg_blur = portable.reader_bg_blur;
+    current.accent_color = portable.accent_color.clone();
+    save_settings_conn(conn, &current)
 }
 
 pub fn list_libraries_conn(conn: &Connection) -> Result<Vec<Library>, String> {
@@ -267,14 +332,10 @@ pub fn list_libraries_conn(conn: &Connection) -> Result<Vec<Library>, String> {
 }
 
 pub fn get_comic_by_id_conn(conn: &Connection, comic_id: i64) -> Result<Option<Comic>, String> {
-    conn.query_row(
-        "SELECT id, library_id, file_path, relative_dir, title, format, page_count, current_page, status, file_size, last_read_at, created_at
-         FROM comics WHERE id = ?1",
-        params![comic_id],
-        row_to_comic,
-    )
-    .optional()
-    .map_err(|e| e.to_string())
+    let sql = format!("SELECT {COMIC_SELECT_COLS} FROM comics WHERE id = ?1");
+    conn.query_row(&sql, params![comic_id], row_to_comic)
+        .optional()
+        .map_err(|e| e.to_string())
 }
 
 pub fn browse_library_conn(
@@ -284,12 +345,8 @@ pub fn browse_library_conn(
     search: &str,
     status_filter: &str,
 ) -> Result<LibraryBrowseResult, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT id, library_id, file_path, relative_dir, title, format, page_count, current_page, status, file_size, last_read_at, created_at
-             FROM comics WHERE library_id = ?1",
-        )
-        .map_err(|e| e.to_string())?;
+    let sql = format!("SELECT {COMIC_SELECT_COLS} FROM comics WHERE library_id = ?1");
+    let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
 
     let all_comics: Vec<Comic> = stmt
         .query_map(params![library_id], row_to_comic)
@@ -311,7 +368,7 @@ pub fn browse_library_conn(
                         || c.relative_dir.to_ascii_lowercase().contains(&search_q))
             })
             .collect();
-        matched.sort_by(|a, b| natord::compare_ignore_case(&a.title, &b.title));
+        matched.sort_by(|a, b| natural_cmp(&a.title, &b.title));
         return Ok(LibraryBrowseResult {
             folders: Vec::new(),
             comics: matched,
@@ -374,8 +431,7 @@ pub fn browse_library_conn(
     let mut folders: Vec<FolderItem> = folder_map
         .into_values()
         .map(|mut acc| {
-            acc.comics
-                .sort_by(|a, b| natord::compare_ignore_case(&a.title, &b.title));
+            acc.comics.sort_by(|a, b| natural_cmp(&a.title, &b.title));
             let cover_comic_id = acc.comics.first().map(|c| c.id);
             FolderItem {
                 name: acc.name,
@@ -387,8 +443,8 @@ pub fn browse_library_conn(
         })
         .collect();
 
-    folders.sort_by(|a, b| natord::compare_ignore_case(&a.name, &b.name));
-    direct_comics.sort_by(|a, b| natord::compare_ignore_case(&a.title, &b.title));
+    folders.sort_by(|a, b| natural_cmp(&a.name, &b.name));
+    direct_comics.sort_by(|a, b| natural_cmp(&a.title, &b.title));
 
     Ok(LibraryBrowseResult {
         folders,
@@ -469,6 +525,14 @@ pub fn get_stats_summary_conn(conn: &Connection) -> Result<StatsSummary, String>
         .query_row("SELECT COUNT(*) FROM saved_panels", [], |r| r.get(0))
         .unwrap_or(0);
 
+    let total_favorites: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM comics WHERE is_favorite = 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+
     Ok(StatsSummary {
         total_comics,
         completed_comics,
@@ -476,55 +540,111 @@ pub fn get_stats_summary_conn(conn: &Connection) -> Result<StatsSummary, String>
         unread_comics,
         overall_completion_percent,
         total_saved_panels,
+        total_favorites,
         by_library,
     })
 }
 
+/// Builds a 100% path-free portable backup JSON containing UI preferences,
+/// library structure (names & subfolders without disk paths), per-comic stats,
+/// favorites, and panel metadata.
 pub fn build_backup_payload(conn: &Connection) -> Result<BackupPayload, String> {
-    let settings = get_settings_conn(conn)?;
+    let full_settings = get_settings_conn(conn)?;
+    let portable_settings = PortableSettings {
+        default_fit_mode: full_settings.default_fit_mode,
+        grid_zoom: full_settings.grid_zoom,
+        reader_bg_blur: full_settings.reader_bg_blur,
+        accent_color: full_settings.accent_color,
+    };
+
     let stats_summary = get_stats_summary_conn(conn)?;
     let libraries_full = list_libraries_conn(conn)?;
 
-    let mut lib_names: HashMap<i64, String> = HashMap::new();
+    let sql = format!("SELECT {COMIC_SELECT_COLS} FROM comics ORDER BY title COLLATE NOCASE ASC");
+    let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+    let all_comics: Vec<Comic> = stmt
+        .query_map([], row_to_comic)
+        .map_err(|e| e.to_string())?
+        .filter_map(Result::ok)
+        .collect();
+
+    let mut by_lib_id: HashMap<i64, Vec<Comic>> = HashMap::new();
+    let mut single_issues_raw: Vec<Comic> = Vec::new();
+    let mut favorites: Vec<String> = Vec::new();
+
+    for c in all_comics {
+        if c.is_favorite {
+            favorites.push(c.title.clone());
+        }
+        if let Some(lid) = c.library_id {
+            by_lib_id.entry(lid).or_default().push(c);
+        } else {
+            single_issues_raw.push(c);
+        }
+    }
+    favorites.sort_by(|a, b| natural_cmp(a, b));
+
     let libraries: Vec<BackupLibrary> = libraries_full
         .into_iter()
         .map(|l| {
-            lib_names.insert(l.id, l.name.clone());
+            let mut lib_comics = by_lib_id.remove(&l.id).unwrap_or_default();
+            lib_comics.sort_by(|a, b| {
+                natural_cmp(&a.relative_dir, &b.relative_dir)
+                    .then_with(|| natural_cmp(&a.title, &b.title))
+            });
+
+            let mut subfolders_set = BTreeSet::new();
+            let comics_out: Vec<BackupComic> = lib_comics
+                .into_iter()
+                .map(|c| {
+                    if !c.relative_dir.trim().is_empty() {
+                        subfolders_set.insert(c.relative_dir.clone());
+                    }
+                    BackupComic {
+                        title: c.title,
+                        library_name: Some(l.name.clone()),
+                        relative_dir: c.relative_dir,
+                        format: c.format,
+                        page_count: c.page_count,
+                        current_page: c.current_page,
+                        status: c.status,
+                        is_favorite: c.is_favorite,
+                        last_read_at: c.last_read_at,
+                    }
+                })
+                .collect();
+
+            let mut subfolders: Vec<String> = subfolders_set.into_iter().collect();
+            subfolders.sort_by(|a, b| natural_cmp(a, b));
+
             BackupLibrary {
                 name: l.name,
-                path: l.path,
-                background_image: l.background_image,
+                subfolders,
+                comic_count: l.comic_count,
+                completed_count: l.completed_count,
+                comics: comics_out,
             }
         })
         .collect();
 
-    let mut stmt = conn
-        .prepare(
-            "SELECT id, library_id, file_path, relative_dir, title, format, page_count, current_page, status, file_size, last_read_at, created_at
-             FROM comics ORDER BY file_path ASC",
-        )
-        .map_err(|e| e.to_string())?;
-
-    let comics: Vec<BackupComic> = stmt
-        .query_map([], row_to_comic)
-        .map_err(|e| e.to_string())?
-        .filter_map(Result::ok)
+    let single_issues: Vec<BackupComic> = single_issues_raw
+        .into_iter()
         .map(|c| BackupComic {
-            file_path: c.file_path,
-            library_name: c.library_id.and_then(|id| lib_names.get(&id).cloned()),
-            relative_dir: c.relative_dir,
             title: c.title,
+            library_name: None,
+            relative_dir: String::new(),
             format: c.format,
             page_count: c.page_count,
             current_page: c.current_page,
             status: c.status,
+            is_favorite: c.is_favorite,
             last_read_at: c.last_read_at,
         })
         .collect();
 
     let mut p_stmt = conn
         .prepare(
-            "SELECT comic_title, page_number, file_path, subfolder, label, created_at
+            "SELECT comic_title, page_number, subfolder, label, created_at
              FROM saved_panels ORDER BY created_at DESC",
         )
         .map_err(|e| e.to_string())?;
@@ -533,10 +653,9 @@ pub fn build_backup_payload(conn: &Connection) -> Result<BackupPayload, String> 
             Ok(BackupPanel {
                 comic_title: r.get(0)?,
                 page_number: r.get(1)?,
-                file_path: r.get(2)?,
-                subfolder: r.get(3)?,
-                label: r.get(4)?,
-                created_at: r.get(5)?,
+                subfolder: r.get(2)?,
+                label: r.get(3)?,
+                created_at: r.get(4)?,
             })
         })
         .map_err(|e| e.to_string())?
@@ -544,14 +663,16 @@ pub fn build_backup_payload(conn: &Connection) -> Result<BackupPayload, String> 
         .collect();
 
     Ok(BackupPayload {
-        schema_version: 2,
+        schema_version: 3,
         app_name: "Panelbox".to_string(),
         app_version: env!("CARGO_PKG_VERSION").to_string(),
         exported_at: Utc::now().to_rfc3339(),
-        settings,
+        settings: portable_settings,
         stats_summary,
         libraries,
-        comics,
+        single_issues,
+        favorites,
+        comics: Vec::new(),
         saved_panels,
     })
 }

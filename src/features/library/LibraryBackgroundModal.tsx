@@ -145,7 +145,7 @@ export function LibraryBackgroundModal({
               <button
                 onClick={() => void handleChooseImage()}
                 disabled={saving}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-medium rounded-lg transition-colors"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-accent hover:bg-accent-hover disabled:opacity-50 text-accent-fg text-xs font-medium rounded-lg transition-colors"
               >
                 <ImageIcon className="w-3.5 h-3.5" />
                 {bgPath ? "Change Image" : "Choose Image"}

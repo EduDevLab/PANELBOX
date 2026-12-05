@@ -21,8 +21,26 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 zip = "2"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
 walkdir = "2"
-natord = "1"
 chrono = { version = "0.4", features = ["serde"] }
 base64 = "0.22"
 dirs = "5"
 tokio = { version = "1", features = ["sync"] }
+
+# Keep image & archive crates fast even in `tauri dev` debug builds
+[profile.dev.package.image]
+opt-level = 3
+
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+
+[profile.dev.package.png]
+opt-level = 3
+
+[profile.dev.package.flate2]
+opt-level = 3
+
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+
+[profile.dev.package.zip]
+opt-level = 3

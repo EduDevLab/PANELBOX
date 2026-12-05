@@ -5,6 +5,7 @@ import { useAppStore } from "./stores/useAppStore";
 import { Sidebar } from "./features/library/Sidebar";
 import { LibraryView } from "./features/library/LibraryView";
 import { SingleIssuesView } from "./features/library/SingleIssuesView";
+import { FavoritesView } from "./features/favorites/FavoritesView";
 import { ComicReader } from "./features/reader/ComicReader";
 import { SavedPanelsView } from "./features/panel-capture/SavedPanelsView";
 import { StatsBackupView } from "./features/stats/StatsBackupView";
@@ -67,7 +68,7 @@ export default function App() {
   if (isLoadingInit) {
     return (
       <div className="h-screen w-screen bg-[#09090b] flex items-center justify-center">
-        <div className="w-7 h-7 rounded-full border-2 border-zinc-800 border-t-indigo-500 animate-spin" />
+        <div className="w-7 h-7 rounded-full border-2 border-zinc-800 border-t-accent animate-spin" />
       </div>
     );
   }
@@ -81,6 +82,7 @@ export default function App() {
           <LibraryView libraryId={view.libraryId} subpath={view.subpath} />
         )}
         {view.type === "single-issues" && <SingleIssuesView />}
+        {view.type === "favorites" && <FavoritesView />}
         {view.type === "panels" && <SavedPanelsView />}
         {view.type === "stats" && <StatsBackupView />}
         {view.type === "settings" && <SettingsView />}
@@ -90,12 +92,12 @@ export default function App() {
 
       {/* Drag & drop overlay */}
       {isDraggingFile && (
-        <div className="fixed inset-0 z-50 bg-indigo-950/75 backdrop-blur-sm border-2 border-dashed border-indigo-400 m-3 rounded-2xl flex flex-col items-center justify-center pointer-events-none">
-          <FileUp className="w-12 h-12 text-indigo-300 mb-3" />
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm border-2 border-dashed border-accent m-3 rounded-2xl flex flex-col items-center justify-center pointer-events-none">
+          <FileUp className="w-12 h-12 text-accent-text mb-3" />
           <p className="text-base font-semibold text-white">
             Drop comic to open as Single Issue
           </p>
-          <p className="text-xs text-indigo-200/80 mt-1">
+          <p className="text-xs text-zinc-400 mt-1">
             Supports .cbz, .cbr, .cb7, and .pdf
           </p>
         </div>

@@ -2,10 +2,12 @@ import { create } from "zustand";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api } from "../services/api";
 import type { AppSettings, Comic, Library } from "../types/models";
+import { applyAccentColor } from "../utils/theme";
 
 export type MainView =
   | { type: "library"; libraryId: number; subpath: string }
   | { type: "single-issues" }
+  | { type: "favorites" }
   | { type: "panels" }
   | { type: "stats" }
   | { type: "settings" };
@@ -30,6 +32,7 @@ interface AppStoreState {
   refreshLibraries: () => Promise<void>;
   refreshSettings: () => Promise<void>;
   setGridZoom: (zoom: number) => void;
+  setAccentColor: (hex: string) => void;
   setView: (view: MainView) => void;
   setLibrarySubpath: (subpath: string) => void;
   openComicById: (comicId: number) => Promise<void>;
@@ -43,7 +46,16 @@ interface AppStoreState {
 }
 
 let nextToastId = 1;
-let zoomSaveTimer: number | null = null;
+let settingsSaveTimer: number | null = null;
+
+function persistSettingsDebounced(getSettings: () => AppSettings) {
+  if (settingsSaveTimer !== null) {
+    window.clearTimeout(settingsSaveTimer);
+  }
+  settingsSaveTimer = window.setTimeout(() => {
+    void api.updateSettings(getSettings()).catch(() => {});
+  }, 250);
+}
 
 export const useAppStore = create<AppStoreState>((set, get) => ({
   libraries: [],
@@ -53,6 +65,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     gridZoom: 100,
     singleIssueBgImage: "",
     readerBgBlur: 20,
+    accentColor: "#3b82f6",
   },
   view: { type: "single-issues" },
   activeComic: null,
@@ -67,12 +80,14 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         api.listLibraries(),
         api.getSettings(),
       ]);
+      applyAccentColor(settings.accentColor);
       const initialView: MainView =
         libraries.length > 0
           ? { type: "library", libraryId: libraries[0].id, subpath: "" }
           : { type: "single-issues" };
       set({ libraries, settings, view: initialView, isLoadingInit: false });
     } catch (err) {
+      applyAccentColor("#3b82f6");
       set({ isLoadingInit: false });
       get().notify(`Failed to initialize: ${String(err)}`, "error");
     }
@@ -90,6 +105,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   refreshSettings: async () => {
     try {
       const settings = await api.getSettings();
+      applyAccentColor(settings.accentColor);
       set({ settings });
     } catch (err) {
       get().notify(`Failed to load settings: ${String(err)}`, "error");
@@ -100,13 +116,14 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     const clamped = Math.max(50, Math.min(200, Math.round(rawZoom)));
     const nextSettings = { ...get().settings, gridZoom: clamped };
     set({ settings: nextSettings });
+    persistSettingsDebounced(() => get().settings);
+  },
 
-    if (zoomSaveTimer !== null) {
-      window.clearTimeout(zoomSaveTimer);
-    }
-    zoomSaveTimer = window.setTimeout(() => {
-      void api.updateSettings(get().settings).catch(() => {});
-    }, 300);
+  setAccentColor: (hex: string) => {
+    applyAccentColor(hex);
+    const nextSettings = { ...get().settings, accentColor: hex };
+    set({ settings: nextSettings });
+    persistSettingsDebounced(() => get().settings);
   },
 
   setView: (view) => set({ view }),

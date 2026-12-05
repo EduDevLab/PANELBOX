@@ -62,9 +62,13 @@ export const api = {
       statusFilter,
     }),
 
-  // Single Issues
+  // Single Issues & Favorites
   listSingleIssues: (search: string, statusFilter: string) =>
     invoke<Comic[]>("list_single_issues", { search, statusFilter }),
+  listFavorites: (search: string, statusFilter: string) =>
+    invoke<Comic[]>("list_favorites", { search, statusFilter }),
+  toggleFavorite: (comicId: number) =>
+    invoke<Comic>("toggle_favorite", { comicId }),
   openSingleIssue: (filePath: string) =>
     invoke<Comic>("open_single_issue", { filePath }),
   removeSingleIssue: (comicId: number) =>

@@ -6,16 +6,16 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
 pub fn thumb_path(cache_dir: &Path, comic_id: i64) -> PathBuf {
-    cache_dir.join(format!("comic_{comic_id}.jpg"))
+    cache_dir.join(format!("comic_{comic_id}_v2.jpg"))
 }
 
 pub fn generate_thumbnail_bytes(raw_image: &[u8]) -> Result<Vec<u8>, String> {
     let img = image::load_from_memory(raw_image)
         .map_err(|e| format!("Failed to decode cover image: {e}"))?;
-    let resized = img.resize(360, 540, FilterType::Triangle);
+    let resized = img.resize(440, 660, FilterType::CatmullRom);
     let rgb = resized.to_rgb8();
     let mut buf = Cursor::new(Vec::new());
-    let mut encoder = JpegEncoder::new_with_quality(&mut buf, 82);
+    let mut encoder = JpegEncoder::new_with_quality(&mut buf, 88);
     encoder
         .encode_image(&rgb)
         .map_err(|e| format!("Failed to encode thumbnail: {e}"))?;
@@ -35,8 +35,8 @@ pub fn save_thumbnail_from_raw(
 }
 
 pub fn delete_thumbnail(cache_dir: &Path, comic_id: i64) {
-    let path = thumb_path(cache_dir, comic_id);
-    let _ = fs::remove_file(path);
+    let _ = fs::remove_file(thumb_path(cache_dir, comic_id));
+    let _ = fs::remove_file(cache_dir.join(format!("comic_{comic_id}.jpg")));
 }
 
 pub fn crop_and_save_panel_png(

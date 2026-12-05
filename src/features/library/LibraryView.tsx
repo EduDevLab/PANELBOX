@@ -7,7 +7,7 @@ import {
   Search,
   X,
 } from "lucide-react";
-import { api } from "../../services/api";
+import { api, libraryBgUrl } from "../../services/api";
 import { useAppStore } from "../../stores/useAppStore";
 import type { LibraryBrowseResult } from "../../types/models";
 import { ComicCard } from "./ComicCard";
@@ -30,12 +30,19 @@ const STATUS_FILTERS = [
 export function LibraryView({ libraryId, subpath }: LibraryViewProps) {
   const libraries = useAppStore((s) => s.libraries);
   const gridZoom = useAppStore((s) => s.settings.gridZoom);
+  const readerBgBlur = useAppStore((s) => s.settings.readerBgBlur);
+  const bgBust = useAppStore((s) => s.bgBust);
   const setGridZoom = useAppStore((s) => s.setGridZoom);
   const setLibrarySubpath = useAppStore((s) => s.setLibrarySubpath);
   const refreshLibraries = useAppStore((s) => s.refreshLibraries);
   const notify = useAppStore((s) => s.notify);
 
   const library = libraries.find((l) => l.id === libraryId);
+  const [bgError, setBgError] = useState(false);
+
+  useEffect(() => {
+    setBgError(false);
+  }, [library?.backgroundImage, bgBust, libraryId]);
 
   const [data, setData] = useState<LibraryBrowseResult>({
     folders: [],
@@ -122,15 +129,29 @@ export function LibraryView({ libraryId, subpath }: LibraryViewProps) {
   };
 
   return (
-    <div className="flex-1 flex flex-col min-w-0 h-full">
+    <div className="flex-1 flex flex-col min-w-0 h-full relative bg-black overflow-hidden">
+      {/* Blurred library background behind menu (pure black when none selected) */}
+      {library.backgroundImage && !bgError && (
+        <div className="pointer-events-none absolute inset-0 overflow-hidden z-0">
+          <img
+            src={libraryBgUrl(library.id, bgBust)}
+            alt=""
+            onError={() => setBgError(true)}
+            style={{ filter: `blur(${readerBgBlur}px)` }}
+            className="w-full h-full object-cover scale-110"
+          />
+          <div className="absolute inset-0 bg-black/68" />
+        </div>
+      )}
+
       {/* Header & controls */}
-      <header className="px-6 py-3.5 border-b border-zinc-800/80 flex flex-wrap items-center gap-3 justify-between shrink-0 bg-[#09090b]/90 backdrop-blur-md">
+      <header className="relative z-10 px-6 py-3.5 border-b border-zinc-800/80 flex flex-wrap items-center gap-3 justify-between shrink-0 bg-black/65 backdrop-blur-md">
         <div className="min-w-0">
           {/* Breadcrumbs */}
           <div className="flex items-center gap-1 text-sm font-semibold text-zinc-100 flex-wrap">
             <button
               onClick={() => setLibrarySubpath("")}
-              className={`hover:text-indigo-400 transition-colors ${
+              className={`hover:text-accent-text transition-colors ${
                 breadcrumbs.length === 0 ? "text-zinc-100" : "text-zinc-400"
               }`}
             >
@@ -144,7 +165,7 @@ export function LibraryView({ libraryId, subpath }: LibraryViewProps) {
                   <ChevronRight className="w-3.5 h-3.5 text-zinc-600" />
                   <button
                     onClick={() => setLibrarySubpath(target)}
-                    className={`hover:text-indigo-400 transition-colors ${
+                    className={`hover:text-accent-text transition-colors ${
                       isLast ? "text-zinc-100" : "text-zinc-400"
                     }`}
                   >
@@ -168,7 +189,7 @@ export function LibraryView({ libraryId, subpath }: LibraryViewProps) {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search in library..."
-              className="w-44 bg-zinc-900 border border-zinc-800 rounded-lg pl-8 pr-7 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-indigo-500"
+              className="w-44 bg-zinc-900 border border-zinc-800 rounded-lg pl-8 pr-7 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-accent"
             />
             {search && (
               <button
@@ -205,10 +226,10 @@ export function LibraryView({ libraryId, subpath }: LibraryViewProps) {
             onClick={() => setShowBgModal(true)}
             className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 border rounded-lg text-xs font-medium transition-colors ${
               library.backgroundImage
-                ? "bg-indigo-600/15 border-indigo-500/50 text-indigo-300 hover:bg-indigo-600/25"
+                ? "bg-accent-soft border-accent-border text-accent-text hover:opacity-90"
                 : "bg-zinc-900 hover:bg-zinc-800 border-zinc-800 text-zinc-300"
             }`}
-            title="Configure blurred reader background image for this library"
+            title="Configure blurred background image for this library (Reader & Menu)"
           >
             <ImageIcon className="w-3.5 h-3.5" />
             Background
@@ -221,7 +242,7 @@ export function LibraryView({ libraryId, subpath }: LibraryViewProps) {
             title="Rescan folder for new or removed comics"
           >
             <RefreshCw
-              className={`w-3.5 h-3.5 ${scanning ? "animate-spin text-indigo-400" : ""}`}
+              className={`w-3.5 h-3.5 ${scanning ? "animate-spin text-accent-text" : ""}`}
             />
             Scan
           </button>
@@ -229,7 +250,7 @@ export function LibraryView({ libraryId, subpath }: LibraryViewProps) {
       </header>
 
       {/* Content */}
-      <div ref={scrollContainerRef} className="flex-1 overflow-y-auto p-6">
+      <div ref={scrollContainerRef} className="relative z-10 flex-1 overflow-y-auto p-6">
         {loading ? (
           <div className="grid gap-5" style={gridStyle}>
             {Array.from({ length: 12 }).map((_, i) => (

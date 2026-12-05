@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import {
   ArrowLeft,
   ChevronLeft,
   ChevronRight,
   Crop,
+  Image as ImageIcon,
   Maximize2,
   MoveHorizontal,
   MoveVertical,
+  Star,
+  Trash2,
   ZoomIn,
   ZoomOut,
   EyeOff,
@@ -18,6 +22,7 @@ import { useAppStore } from "../../stores/useAppStore";
 import type { Comic, FitMode, NormalizedCropRect } from "../../types/models";
 import { pdfjsLib } from "./pdfWorker";
 import { PanelCropPopover } from "../panel-capture/PanelCropPopover";
+import { LibraryBackgroundModal } from "../library/LibraryBackgroundModal";
 
 interface ComicReaderProps {
   comic: Comic;
@@ -30,12 +35,16 @@ export function ComicReader({ comic }: ComicReaderProps) {
   const libraries = useAppStore((s) => s.libraries);
   const settings = useAppStore((s) => s.settings);
   const bgBust = useAppStore((s) => s.bgBust);
+  const bumpBgBust = useAppStore((s) => s.bumpBgBust);
+  const refreshSettings = useAppStore((s) => s.refreshSettings);
   const closeReader = useAppStore((s) => s.closeReader);
   const updateActiveComic = useAppStore((s) => s.updateActiveComic);
   const bumpThumbBust = useAppStore((s) => s.bumpThumbBust);
   const notify = useAppStore((s) => s.notify);
 
   const [bgLoadError, setBgLoadError] = useState(false);
+  const [showLibBgModal, setShowLibBgModal] = useState(false);
+  const [showSingleBgMenu, setShowSingleBgMenu] = useState(false);
 
   const activeLibrary =
     comic.libraryId !== null
@@ -604,6 +613,49 @@ export function ComicReader({ comic }: ComicReaderProps) {
     }
   };
 
+  const handlePickSingleBg = async () => {
+    setShowSingleBgMenu(false);
+    const selected = await openDialog({
+      multiple: false,
+      directory: false,
+      title: "Select Default Reader Background for Single Issues",
+      filters: [
+        {
+          name: "Images",
+          extensions: ["png", "jpg", "jpeg", "webp", "bmp", "avif"],
+        },
+      ],
+    });
+    if (typeof selected === "string" && selected) {
+      try {
+        await api.updateSettings({
+          ...settings,
+          singleIssueBgImage: selected,
+        });
+        await refreshSettings();
+        bumpBgBust();
+        notify("Updated Single Issue reader background", "success");
+      } catch (err) {
+        notify(`Failed to set background: ${String(err)}`, "error");
+      }
+    }
+  };
+
+  const handleClearSingleBg = async () => {
+    setShowSingleBgMenu(false);
+    try {
+      await api.updateSettings({
+        ...settings,
+        singleIssueBgImage: "",
+      });
+      await refreshSettings();
+      bumpBgBust();
+      notify("Background cleared — using pure black", "info");
+    } catch (err) {
+      notify(`Failed to clear background: ${String(err)}`, "error");
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-40 bg-black flex flex-col select-none">
       {/* Blurred Reader Background (pure black when none selected) */}
@@ -622,7 +674,7 @@ export function ComicReader({ comic }: ComicReaderProps) {
 
       {/* Top HUD */}
       {hudVisible && (
-        <header className="h-13 px-4 bg-[#111114]/95 border-b border-zinc-800/80 backdrop-blur-md flex items-center justify-between gap-3 shrink-0 z-30">
+        <header className="h-13 px-4 bg-black/70 border-b border-zinc-800/80 backdrop-blur-md flex items-center justify-between gap-3 shrink-0 z-30">
           <div className="flex items-center gap-3 min-w-0">
             <button
               onClick={closeReader}
@@ -702,6 +754,91 @@ export function ComicReader({ comic }: ComicReaderProps) {
               </button>
             </div>
 
+            {/* Favorite toggle inside reader */}
+            <button
+              onClick={async () => {
+                try {
+                  const updated = await api.toggleFavorite(comic.id);
+                  updateActiveComic(updated);
+                  notify(
+                    updated.isFavorite
+                      ? "Added to Favorites"
+                      : "Removed from Favorites",
+                    "info"
+                  );
+                } catch (err) {
+                  notify(`Failed to toggle favorite: ${String(err)}`, "error");
+                }
+              }}
+              className={`p-1.5 rounded-lg border transition-colors ${
+                comic.isFavorite
+                  ? "bg-amber-500/15 border-amber-400/40 text-amber-400"
+                  : "bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-amber-300 hover:bg-zinc-800"
+              }`}
+              title={
+                comic.isFavorite ? "Remove from Favorites" : "Add to Favorites"
+              }
+            >
+              <Star
+                className={`w-3.5 h-3.5 ${
+                  comic.isFavorite ? "fill-amber-400" : ""
+                }`}
+              />
+            </button>
+
+            {/* Reader Background quick button */}
+            <div className="relative">
+              <button
+                onClick={() => {
+                  if (activeLibrary) {
+                    setShowLibBgModal(true);
+                  } else if (settings.singleIssueBgImage) {
+                    setShowSingleBgMenu((v) => !v);
+                  } else {
+                    void handlePickSingleBg();
+                  }
+                }}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+                  readerBgUrl
+                    ? "bg-accent-soft border-accent-border text-accent-text hover:opacity-90"
+                    : "bg-zinc-900 border-zinc-800 text-zinc-300 hover:text-white hover:bg-zinc-800"
+                }`}
+                title={
+                  activeLibrary
+                    ? `Configure reader background for "${activeLibrary.name}"`
+                    : "Configure default reader background for Single Issues"
+                }
+              >
+                <ImageIcon className="w-3.5 h-3.5" />
+                BG
+              </button>
+
+              {showSingleBgMenu && !activeLibrary && (
+                <>
+                  <div
+                    className="fixed inset-0 z-40"
+                    onClick={() => setShowSingleBgMenu(false)}
+                  />
+                  <div className="absolute right-0 top-full mt-1.5 z-50 w-44 bg-zinc-900 border border-zinc-700 rounded-lg shadow-2xl py-1 text-xs">
+                    <button
+                      onClick={() => void handlePickSingleBg()}
+                      className="w-full flex items-center gap-2 px-3 py-1.5 text-zinc-200 hover:bg-zinc-800"
+                    >
+                      <ImageIcon className="w-3.5 h-3.5 text-accent-text" />
+                      Change Image
+                    </button>
+                    <button
+                      onClick={() => void handleClearSingleBg()}
+                      className="w-full flex items-center gap-2 px-3 py-1.5 text-rose-400 hover:bg-zinc-800"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Clear (Pure Black)
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+
             {/* Crop Panel toggle */}
             <button
               onClick={() => {
@@ -711,7 +848,7 @@ export function ComicReader({ comic }: ComicReaderProps) {
               }}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
                 cropMode
-                  ? "bg-indigo-600 border-indigo-500 text-white"
+                  ? "bg-accent border-accent text-accent-fg"
                   : "bg-zinc-900 border-zinc-800 text-zinc-300 hover:text-white hover:bg-zinc-800"
               }`}
               title="Capture & Save Specific Panel (C)"
@@ -744,7 +881,7 @@ export function ComicReader({ comic }: ComicReaderProps) {
 
       {/* Crop mode hint banner */}
       {cropMode && (
-        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-30 px-4 py-2 rounded-full bg-indigo-600/95 text-white text-xs font-medium shadow-xl backdrop-blur-md flex items-center gap-2">
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-30 px-4 py-2 rounded-full bg-accent text-accent-fg text-xs font-medium shadow-xl backdrop-blur-md flex items-center gap-2">
           <Crop className="w-3.5 h-3.5" />
           <span>Drag over any panel on the page to capture it · Esc to cancel</span>
         </div>
@@ -819,7 +956,7 @@ export function ComicReader({ comic }: ComicReaderProps) {
 
               {loadingPage && (
                 <div className="absolute inset-0 flex items-center justify-center bg-zinc-950/60">
-                  <div className="w-7 h-7 rounded-full border-2 border-zinc-700 border-t-indigo-500 animate-spin" />
+                  <div className="w-7 h-7 rounded-full border-2 border-zinc-700 border-t-accent animate-spin" />
                 </div>
               )}
 
@@ -834,9 +971,9 @@ export function ComicReader({ comic }: ComicReaderProps) {
                         width: `${cropRect.width * 100}%`,
                         height: `${cropRect.height * 100}%`,
                       }}
-                      className="absolute border-2 border-indigo-400 bg-indigo-500/10 shadow-[0_0_0_9999px_rgba(0,0,0,0.45)] pointer-events-none"
+                      className="absolute border-2 border-accent bg-accent-soft shadow-[0_0_0_9999px_rgba(0,0,0,0.45)] pointer-events-none"
                     >
-                      <span className="absolute -top-6 left-0 px-1.5 py-0.5 rounded bg-indigo-600 text-[10px] font-mono text-white whitespace-nowrap">
+                      <span className="absolute -top-6 left-0 px-1.5 py-0.5 rounded bg-accent text-[10px] font-mono text-accent-fg whitespace-nowrap">
                         {Math.round(cropRect.width * naturalSize.w)} ×{" "}
                         {Math.round(cropRect.height * naturalSize.h)}
                       </span>
@@ -874,7 +1011,7 @@ export function ComicReader({ comic }: ComicReaderProps) {
 
       {/* Bottom page scrubber */}
       {hudVisible && totalPages > 0 && (
-        <footer className="h-11 px-6 bg-[#111114]/95 border-t border-zinc-800/80 backdrop-blur-md flex items-center gap-4 shrink-0 z-30">
+        <footer className="h-11 px-6 bg-black/70 border-t border-zinc-800/80 backdrop-blur-md flex items-center gap-4 shrink-0 z-30">
           <span className="text-[11px] font-mono text-zinc-400 min-w-[78px]">
             Page {pageIndex + 1} / {totalPages}
           </span>
@@ -884,7 +1021,7 @@ export function ComicReader({ comic }: ComicReaderProps) {
             max={Math.max(0, totalPages - 1)}
             value={pageIndex}
             onChange={(e) => goToPage(Number(e.target.value))}
-            className="flex-1 accent-indigo-500 h-1 bg-zinc-800 rounded-lg cursor-pointer"
+            className="flex-1 accent-accent h-1 bg-zinc-800 rounded-lg cursor-pointer"
           />
           <span className="text-[11px] text-zinc-500 hidden sm:inline">
             Ctrl + Wheel to zoom · C to save panel
@@ -915,6 +1052,13 @@ export function ComicReader({ comic }: ComicReaderProps) {
             setCropRect(null);
             setPopoverAnchor(null);
           }}
+        />
+      )}
+      {/* Library background picker right from inside the reader */}
+      {showLibBgModal && activeLibrary && (
+        <LibraryBackgroundModal
+          library={activeLibrary}
+          onClose={() => setShowLibBgModal(false)}
         />
       )}
     </div>

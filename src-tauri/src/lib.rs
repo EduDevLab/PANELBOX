@@ -32,7 +32,7 @@ pub fn run() {
                 db: Arc::new(Mutex::new(conn)),
                 cache_dir: Arc::new(cache_dir),
                 page_index_cache: Arc::new(Mutex::new(HashMap::new())),
-                thumb_semaphore: Arc::new(Semaphore::new(4)),
+                thumb_semaphore: Arc::new(Semaphore::new(8)),
             });
 
             Ok(())
@@ -46,6 +46,8 @@ pub fn run() {
             commands::scan_library,
             commands::browse_library,
             commands::list_single_issues,
+            commands::list_favorites,
+            commands::toggle_favorite,
             commands::open_single_issue,
             commands::remove_single_issue,
             commands::open_comic,

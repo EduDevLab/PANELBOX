@@ -16,7 +16,7 @@ export function ToastContainer() {
           ) : t.kind === "error" ? (
             <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
           ) : (
-            <Info className="w-4 h-4 text-indigo-400 shrink-0" />
+            <Info className="w-4 h-4 text-accent-text shrink-0" />
           );
 
         return (

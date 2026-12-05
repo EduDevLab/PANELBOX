@@ -83,7 +83,7 @@ export function SavedPanelsView() {
                 onClick={() => setSelectedFolder(sf)}
                 className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors ${
                   selectedFolder === sf
-                    ? "bg-indigo-600/20 border-indigo-500/50 text-indigo-300"
+                    ? "bg-accent-soft border-accent-border text-accent-text"
                     : "bg-zinc-900 border-zinc-800 text-zinc-500 hover:text-zinc-300"
                 }`}
               >
@@ -121,7 +121,7 @@ export function SavedPanelsView() {
               <div
                 key={panel.id}
                 onClick={() => setPreview(panel)}
-                className="group bg-zinc-900/70 border border-zinc-800/80 hover:border-indigo-500/60 rounded-xl overflow-hidden cursor-pointer transition-all flex flex-col"
+                className="group bg-zinc-900/70 border border-zinc-800/80 hover:border-accent rounded-xl overflow-hidden cursor-pointer transition-all flex flex-col"
               >
                 <div className="aspect-[16/10] bg-zinc-950 flex items-center justify-center overflow-hidden relative">
                   <img
@@ -132,7 +132,7 @@ export function SavedPanelsView() {
                   />
                   {panel.subfolder && (
                     <span className="absolute top-2 left-2 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-black/75 text-[10px] text-zinc-300 backdrop-blur-xs border border-white/10">
-                      <Folder className="w-2.5 h-2.5 text-indigo-400" />
+                      <Folder className="w-2.5 h-2.5 text-accent-text" />
                       {panel.subfolder}
                     </span>
                   )}
