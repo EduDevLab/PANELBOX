@@ -1,0 +1,206 @@
+use std::fs::File;
+use std::io::Read;
+use std::path::Path;
+use std::process::Command;
+
+pub fn detect_format(path: &Path) -> Option<String> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    match ext.as_str() {
+        "cbz" | "zip" => Some("cbz".to_string()),
+        "cbr" | "rar" => Some("cbr".to_string()),
+        "cb7" | "7z" => Some("cb7".to_string()),
+        "pdf" => Some("pdf".to_string()),
+        _ => None,
+    }
+}
+
+pub fn is_supported_image(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    if lower.contains("__macosx/") || lower.starts_with("__macosx/") {
+        return false;
+    }
+    let file_name = Path::new(name)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("");
+    if file_name.starts_with('.') {
+        return false;
+    }
+    matches!(
+        Path::new(&lower).extension().and_then(|s| s.to_str()),
+        Some("jpg" | "jpeg" | "png" | "webp" | "gif" | "bmp" | "avif")
+    )
+}
+
+pub fn mime_from_name(name: &str) -> String {
+    match Path::new(name)
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("jpg" | "jpeg") => "image/jpeg".to_string(),
+        Some("png") => "image/png".to_string(),
+        Some("webp") => "image/webp".to_string(),
+        Some("gif") => "image/gif".to_string(),
+        Some("bmp") => "image/bmp".to_string(),
+        Some("avif") => "image/avif".to_string(),
+        _ => "application/octet-stream".to_string(),
+    }
+}
+
+pub fn list_archive_pages(path: &Path, format: &str) -> Result<Vec<String>, String> {
+    let mut entries = match format {
+        "cbz" => list_zip_pages(path)?,
+        "cbr" => list_rar_pages(path)?,
+        "cb7" => list_7z_pages(path)?,
+        "pdf" => return Ok(Vec::new()),
+        other => return Err(format!("Unsupported archive format: {other}")),
+    };
+    entries.sort_by(|a, b| natord::compare_ignore_case(a, b));
+    Ok(entries)
+}
+
+pub fn read_archive_page(
+    path: &Path,
+    format: &str,
+    entry_name: &str,
+) -> Result<(Vec<u8>, String), String> {
+    let bytes = match format {
+        "cbz" => read_zip_page(path, entry_name)?,
+        "cbr" => read_rar_page(path, entry_name)?,
+        "cb7" => read_7z_page(path, entry_name)?,
+        other => return Err(format!("Unsupported archive format: {other}")),
+    };
+    Ok((bytes, mime_from_name(entry_name)))
+}
+
+fn list_zip_pages(path: &Path) -> Result<Vec<String>, String> {
+    let file = File::open(path).map_err(|e| format!("Failed to open CBZ: {e}"))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("Invalid CBZ archive: {e}"))?;
+    let mut pages = Vec::new();
+    for i in 0..archive.len() {
+        if let Ok(entry) = archive.by_index_raw(i) {
+            let name = entry.name().to_string();
+            if !entry.is_dir() && is_supported_image(&name) {
+                pages.push(name);
+            }
+        }
+    }
+    Ok(pages)
+}
+
+fn read_zip_page(path: &Path, entry_name: &str) -> Result<Vec<u8>, String> {
+    let file = File::open(path).map_err(|e| format!("Failed to open CBZ: {e}"))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("Invalid CBZ archive: {e}"))?;
+    let mut entry = archive
+        .by_name(entry_name)
+        .map_err(|e| format!("Page entry not found: {e}"))?;
+    let mut buf = Vec::with_capacity(entry.size() as usize);
+    entry
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("Failed to read CBZ page: {e}"))?;
+    Ok(buf)
+}
+
+fn list_rar_pages(path: &Path) -> Result<Vec<String>, String> {
+    let output = Command::new("unrar")
+        .arg("lb")
+        .arg("--")
+        .arg(path)
+        .output();
+
+    if let Ok(out) = output {
+        if out.status.success() {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let pages: Vec<String> = stdout
+                .lines()
+                .map(|l| l.trim().to_string())
+                .filter(|l| !l.is_empty() && is_supported_image(l))
+                .collect();
+            return Ok(pages);
+        }
+    }
+    // Fallback to 7z if unrar failed or is not installed
+    list_7z_pages(path)
+}
+
+fn read_rar_page(path: &Path, entry_name: &str) -> Result<Vec<u8>, String> {
+    let output = Command::new("unrar")
+        .arg("p")
+        .arg("-inul")
+        .arg("--")
+        .arg(path)
+        .arg(entry_name)
+        .output();
+
+    if let Ok(out) = output {
+        if out.status.success() && !out.stdout.is_empty() {
+            return Ok(out.stdout);
+        }
+    }
+    read_7z_page(path, entry_name)
+}
+
+fn list_7z_pages(path: &Path) -> Result<Vec<String>, String> {
+    let out = Command::new("7z")
+        .arg("l")
+        .arg("-slt")
+        .arg("--")
+        .arg(path)
+        .output()
+        .map_err(|e| format!("Failed to invoke 7z: {e}"))?;
+
+    if !out.status.success() {
+        return Err(format!(
+            "7z failed to list archive: {}",
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let mut pages = Vec::new();
+    let mut current_path: Option<String> = None;
+    let mut is_folder = false;
+
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            if let Some(p) = current_path.take() {
+                if !is_folder && is_supported_image(&p) {
+                    pages.push(p);
+                }
+            }
+            is_folder = false;
+        } else if let Some(rest) = trimmed.strip_prefix("Path = ") {
+            current_path = Some(rest.to_string());
+        } else if trimmed == "Folder = +" {
+            is_folder = true;
+        }
+    }
+    if let Some(p) = current_path.take() {
+        if !is_folder && is_supported_image(&p) {
+            pages.push(p);
+        }
+    }
+    Ok(pages)
+}
+
+fn read_7z_page(path: &Path, entry_name: &str) -> Result<Vec<u8>, String> {
+    let out = Command::new("7z")
+        .arg("x")
+        .arg("-so")
+        .arg("--")
+        .arg(path)
+        .arg(entry_name)
+        .output()
+        .map_err(|e| format!("Failed to invoke 7z: {e}"))?;
+
+    if !out.status.success() {
+        return Err(format!(
+            "7z failed to extract page: {}",
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    Ok(out.stdout)
+}
