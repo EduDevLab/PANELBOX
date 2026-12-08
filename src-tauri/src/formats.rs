@@ -4,6 +4,18 @@ use std::io::Read;
 use std::path::Path;
 use std::process::Command;
 
+fn silent_command(program: &str) -> Command {
+    #[allow(unused_mut)]
+    let mut cmd = Command::new(program);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
 /// True natural alphanumeric comparison that compares numeric runs by value
 /// (ignoring leading zeros so "01.jpg" properly sorts before "002.jpg").
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {
@@ -161,7 +173,7 @@ fn read_zip_page(path: &Path, entry_name: &str) -> Result<Vec<u8>, String> {
 }
 
 fn list_rar_pages(path: &Path) -> Result<Vec<String>, String> {
-    let output = Command::new("unrar")
+    let output = silent_command("unrar")
         .arg("lb")
         .arg("--")
         .arg(path)
@@ -183,7 +195,7 @@ fn list_rar_pages(path: &Path) -> Result<Vec<String>, String> {
 }
 
 fn read_rar_page(path: &Path, entry_name: &str) -> Result<Vec<u8>, String> {
-    let output = Command::new("unrar")
+    let output = silent_command("unrar")
         .arg("p")
         .arg("-inul")
         .arg("--")
@@ -200,7 +212,7 @@ fn read_rar_page(path: &Path, entry_name: &str) -> Result<Vec<u8>, String> {
 }
 
 fn list_7z_pages(path: &Path) -> Result<Vec<String>, String> {
-    let out = Command::new("7z")
+    let out = silent_command("7z")
         .arg("l")
         .arg("-slt")
         .arg("--")
@@ -244,7 +256,7 @@ fn list_7z_pages(path: &Path) -> Result<Vec<String>, String> {
 }
 
 fn read_7z_page(path: &Path, entry_name: &str) -> Result<Vec<u8>, String> {
-    let out = Command::new("7z")
+    let out = silent_command("7z")
         .arg("x")
         .arg("-so")
         .arg("--")

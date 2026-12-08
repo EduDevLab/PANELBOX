@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import type {
   AppSettings,
   Comic,
@@ -11,26 +11,36 @@ import type {
   StatsSummary,
 } from "../types/models";
 
+// Resolves Tauri v2's custom protocol origin automatically per OS:
+// Linux/macOS -> "panelbox://localhost", Windows WebView2 -> "http://panelbox.localhost"
+function getPanelboxOrigin(): string {
+  try {
+    return convertFileSrc("", "panelbox").replace(/\/+$/, "");
+  } catch {
+    return "panelbox://localhost";
+  }
+}
+
 export function thumbUrl(comicId: number, cacheBust?: number): string {
-  const base = `panelbox://localhost/thumb/${comicId}`;
+  const base = `${getPanelboxOrigin()}/thumb/${comicId}`;
   return cacheBust ? `${base}?v=${cacheBust}` : base;
 }
 
 export function pageUrl(comicId: number, pageIndex: number): string {
-  return `panelbox://localhost/page/${comicId}/${pageIndex}`;
+  return `${getPanelboxOrigin()}/page/${comicId}/${pageIndex}`;
 }
 
 export function savedPanelUrl(panelId: number): string {
-  return `panelbox://localhost/panel/${panelId}`;
+  return `${getPanelboxOrigin()}/panel/${panelId}`;
 }
 
 export function libraryBgUrl(libraryId: number, cacheBust?: number): string {
-  const base = `panelbox://localhost/library-bg/${libraryId}`;
+  const base = `${getPanelboxOrigin()}/library-bg/${libraryId}`;
   return cacheBust ? `${base}?v=${cacheBust}` : base;
 }
 
 export function singleIssueBgUrl(cacheBust?: number): string {
-  const base = `panelbox://localhost/single-issue-bg`;
+  const base = `${getPanelboxOrigin()}/single-issue-bg`;
   return cacheBust ? `${base}?v=${cacheBust}` : base;
 }
 
