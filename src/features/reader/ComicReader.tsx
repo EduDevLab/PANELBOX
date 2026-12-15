@@ -93,6 +93,9 @@ export function ComicReader({ comic }: ComicReaderProps) {
   // Viewport & page element refs
   const containerRef = useRef<HTMLDivElement | null>(null);
   const pageSurfaceRef = useRef<HTMLDivElement | null>(null);
+  const zoomRef = useRef<number>(zoom);
+  zoomRef.current = zoom;
+  const lastGKeyTimeRef = useRef<number>(0);
 
   // Drag-to-pan state
   const panStateRef = useRef<{
@@ -337,7 +340,7 @@ export function ComicReader({ comic }: ComicReaderProps) {
   const nextPage = useCallback(() => goToPage(pageIndex + 1), [goToPage, pageIndex]);
   const prevPage = useCallback(() => goToPage(pageIndex - 1), [goToPage, pageIndex]);
 
-  // Cursor-anchored Ctrl + Wheel zoom
+  // Cursor-anchored zoom (Ctrl + Wheel, trackpad pinch, Ctrl + / -)
   const applyZoom = useCallback(
     (nextZoomRaw: number, clientX?: number, clientY?: number) => {
       const container = containerRef.current;
@@ -346,7 +349,8 @@ export function ComicReader({ comic }: ComicReaderProps) {
         MIN_ZOOM,
         Math.min(MAX_ZOOM, Math.round(nextZoomRaw * 100) / 100)
       );
-      if (!container || !surface || clamped === zoom) {
+      if (!container || !surface || clamped === zoomRef.current) {
+        zoomRef.current = clamped;
         setZoom(clamped);
         return;
       }
@@ -370,6 +374,7 @@ export function ComicReader({ comic }: ComicReaderProps) {
       const relX = offsetInPageX / Math.max(1, surfaceRect.width);
       const relY = offsetInPageY / Math.max(1, surfaceRect.height);
 
+      zoomRef.current = clamped;
       setZoom(clamped);
 
       requestAnimationFrame(() => {
@@ -388,10 +393,10 @@ export function ComicReader({ comic }: ComicReaderProps) {
           pageTopInScroll + relY * newRect.height - pointerY;
       });
     },
-    [zoom]
+    []
   );
 
-  // Attach non-passive wheel listener for Ctrl + Wheel zoom
+  // Attach wheel (mouse Ctrl+Wheel + trackpad pinch), WebKit gesture, and 2-finger touch pinch listeners
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -399,16 +404,86 @@ export function ComicReader({ comic }: ComicReaderProps) {
     const handleWheel = (e: WheelEvent) => {
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault();
-        const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
-        applyZoom(zoom * factor, e.clientX, e.clientY);
+        // Smooth proportional scaling for trackpad pinch (small fractional deltaY)
+        // vs crisp step for discrete mouse wheel clicks
+        const isDiscreteMouseWheel =
+          e.deltaMode !== 0 ||
+          (Math.abs(e.deltaY) >= 40 && Number.isInteger(e.deltaY));
+        const factor = isDiscreteMouseWheel
+          ? e.deltaY < 0
+            ? 1.12
+            : 1 / 1.12
+          : Math.exp(-Math.max(-35, Math.min(35, e.deltaY)) * 0.01);
+        applyZoom(zoomRef.current * factor, e.clientX, e.clientY);
+      }
+    };
+
+    // WebKit native trackpad gesture fallback (Safari / WebKitGTK)
+    type WebKitGestureEvent = Event & {
+      scale: number;
+      clientX?: number;
+      clientY?: number;
+    };
+    let gestureBaseZoom = 1.0;
+
+    const handleGestureStart = (raw: Event) => {
+      raw.preventDefault();
+      gestureBaseZoom = zoomRef.current;
+    };
+    const handleGestureChange = (raw: Event) => {
+      raw.preventDefault();
+      const ev = raw as WebKitGestureEvent;
+      if (typeof ev.scale === "number" && ev.scale > 0) {
+        applyZoom(gestureBaseZoom * ev.scale, ev.clientX, ev.clientY);
+      }
+    };
+
+    // 2-finger touch pinch fallback (touchscreens / Wayland touchpads)
+    let touchBaseZoom = 1.0;
+    let touchStartDist = 0;
+
+    const getTouchDistance = (t1: Touch, t2: Touch) =>
+      Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+
+    const handleTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 2) {
+        touchStartDist = getTouchDistance(e.touches[0], e.touches[1]);
+        touchBaseZoom = zoomRef.current;
+      }
+    };
+    const handleTouchMove = (e: TouchEvent) => {
+      if (e.touches.length === 2 && touchStartDist > 0) {
+        e.preventDefault();
+        const dist = getTouchDistance(e.touches[0], e.touches[1]);
+        const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+        const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+        applyZoom(touchBaseZoom * (dist / touchStartDist), midX, midY);
+      }
+    };
+    const handleTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length < 2) {
+        touchStartDist = 0;
       }
     };
 
     el.addEventListener("wheel", handleWheel, { passive: false });
-    return () => el.removeEventListener("wheel", handleWheel);
-  }, [zoom, applyZoom]);
+    el.addEventListener("gesturestart", handleGestureStart, { passive: false });
+    el.addEventListener("gesturechange", handleGestureChange, { passive: false });
+    el.addEventListener("touchstart", handleTouchStart, { passive: true });
+    el.addEventListener("touchmove", handleTouchMove, { passive: false });
+    el.addEventListener("touchend", handleTouchEnd, { passive: true });
 
-  // Keyboard shortcuts
+    return () => {
+      el.removeEventListener("wheel", handleWheel);
+      el.removeEventListener("gesturestart", handleGestureStart);
+      el.removeEventListener("gesturechange", handleGestureChange);
+      el.removeEventListener("touchstart", handleTouchStart);
+      el.removeEventListener("touchmove", handleTouchMove);
+      el.removeEventListener("touchend", handleTouchEnd);
+    };
+  }, [applyZoom]);
+
+  // Keyboard shortcuts (Vim h/j/k/l, H/L, gg/G, Ctrl+d/u, Ctrl +/-/0, Arrows, etc.)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -433,6 +508,133 @@ export function ComicReader({ comic }: ComicReaderProps) {
 
       if (cropMode) return;
 
+      const hasMod = e.ctrlKey || e.metaKey;
+      const container = containerRef.current;
+
+      // Zoom shortcuts: Ctrl + +/-/0 (preventing browser/WebView zoom) and plain +/-/0
+      if (
+        e.key === "+" ||
+        e.key === "=" ||
+        e.code === "NumpadAdd" ||
+        (hasMod && e.code === "Equal")
+      ) {
+        e.preventDefault();
+        applyZoom(zoomRef.current * 1.15);
+        return;
+      }
+      if (
+        e.key === "-" ||
+        e.key === "_" ||
+        e.code === "NumpadSubtract" ||
+        (hasMod && e.code === "Minus")
+      ) {
+        e.preventDefault();
+        applyZoom(zoomRef.current / 1.15);
+        return;
+      }
+      if (e.key === "0" || (hasMod && e.code === "Digit0") || e.code === "Numpad0") {
+        e.preventDefault();
+        applyZoom(1.0);
+        return;
+      }
+
+      // Vim half-page scroll: Ctrl+d / Ctrl+u
+      if (hasMod && !e.altKey) {
+        if (e.key.toLowerCase() === "d" && container) {
+          e.preventDefault();
+          container.scrollBy({ top: Math.round(container.clientHeight * 0.5), behavior: "smooth" });
+          return;
+        }
+        if (e.key.toLowerCase() === "u" && container) {
+          e.preventDefault();
+          container.scrollBy({ top: -Math.round(container.clientHeight * 0.5), behavior: "smooth" });
+          return;
+        }
+        return;
+      }
+
+      if (e.altKey) return;
+
+      const scrollStep = 140;
+
+      // Vim j / k and ArrowDown / ArrowUp -> scroll vertically inside the page
+      if (e.key === "j" || e.key === "ArrowDown") {
+        if (container) {
+          e.preventDefault();
+          container.scrollBy({ top: scrollStep });
+        }
+        return;
+      }
+      if (e.key === "k" || e.key === "ArrowUp") {
+        if (container) {
+          e.preventDefault();
+          container.scrollBy({ top: -scrollStep });
+        }
+        return;
+      }
+
+      // Vim H / L (Shift+h / Shift+l) -> always previous / next page
+      if (e.key === "H") {
+        e.preventDefault();
+        prevPage();
+        return;
+      }
+      if (e.key === "L") {
+        e.preventDefault();
+        nextPage();
+        return;
+      }
+
+      // Vim h / l -> pan horizontally when zoomed in, otherwise previous / next page
+      if (e.key === "h") {
+        e.preventDefault();
+        if (container && container.scrollWidth > container.clientWidth + 4 && container.scrollLeft > 2) {
+          container.scrollBy({ left: -scrollStep });
+        } else {
+          prevPage();
+        }
+        return;
+      }
+      if (e.key === "l") {
+        e.preventDefault();
+        if (
+          container &&
+          container.scrollWidth > container.clientWidth + 4 &&
+          container.scrollLeft + container.clientWidth < container.scrollWidth - 2
+        ) {
+          container.scrollBy({ left: scrollStep });
+        } else {
+          nextPage();
+        }
+        return;
+      }
+
+      // Vim gg (double-tap g) -> top of page, or first page if already at top
+      if (e.key === "g") {
+        const now = Date.now();
+        if (now - lastGKeyTimeRef.current < 450) {
+          lastGKeyTimeRef.current = 0;
+          e.preventDefault();
+          if (container && container.scrollTop > 10) {
+            container.scrollTo({ top: 0, behavior: "smooth" });
+          } else {
+            goToPage(0);
+          }
+        } else {
+          lastGKeyTimeRef.current = now;
+        }
+        return;
+      }
+
+      // Vim G -> jump to last page
+      if (e.key === "G") {
+        e.preventDefault();
+        if (totalPages > 0) {
+          goToPage(totalPages - 1);
+        }
+        return;
+      }
+
       if (e.key === "ArrowRight" || e.key === "d" || e.key === "D" || e.key === "PageDown") {
         e.preventDefault();
         nextPage();
@@ -449,24 +651,18 @@ export function ComicReader({ comic }: ComicReaderProps) {
       } else if (e.key === "f" || e.key === "F") {
         setFitMode("fit-height");
         setZoom(1.0);
-      } else if (e.key === "0") {
-        setZoom(1.0);
-      } else if (e.key === "+" || e.key === "=") {
-        applyZoom(zoom * 1.15);
-      } else if (e.key === "-") {
-        applyZoom(zoom / 1.15);
       } else if (e.key === "c" || e.key === "C") {
         setCropMode(true);
         setCropRect(null);
         setPopoverAnchor(null);
-      } else if (e.key === "h" || e.key === "H") {
+      } else if (e.key === "t" || e.key === "T") {
         setHudVisible((v) => !v);
       }
     };
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [cropMode, cropRect, closeReader, nextPage, prevPage, applyZoom, zoom]);
+  }, [cropMode, cropRect, closeReader, nextPage, prevPage, goToPage, totalPages, applyZoom]);
 
   // Panning handlers (when not in cropMode)
   const handleViewportMouseDown = (e: React.MouseEvent) => {
@@ -860,7 +1056,7 @@ export function ComicReader({ comic }: ComicReaderProps) {
             <button
               onClick={() => setHudVisible(false)}
               className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800"
-              title="Hide toolbar (H)"
+              title="Hide toolbar (T)"
             >
               <EyeOff className="w-4 h-4" />
             </button>
@@ -873,7 +1069,7 @@ export function ComicReader({ comic }: ComicReaderProps) {
         <button
           onClick={() => setHudVisible(true)}
           className="fixed top-3 right-3 z-30 p-2 rounded-lg bg-zinc-900/80 border border-zinc-800 text-zinc-400 hover:text-zinc-100 backdrop-blur-md"
-          title="Show toolbar (H)"
+          title="Show toolbar (T)"
         >
           <Eye className="w-4 h-4" />
         </button>
@@ -1024,7 +1220,7 @@ export function ComicReader({ comic }: ComicReaderProps) {
             className="flex-1 accent-accent h-1 bg-zinc-800 rounded-lg cursor-pointer"
           />
           <span className="text-[11px] text-zinc-500 hidden sm:inline">
-            Ctrl + Wheel to zoom · C to save panel
+            h/j/k/l Vim nav · Ctrl +/- or Pinch to zoom · C to save panel
           </span>
           <button
             onClick={() => {

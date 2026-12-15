@@ -81,14 +81,24 @@ export function LibraryView({ libraryId, subpath }: LibraryViewProps) {
     setSearch("");
   }, [libraryId]);
 
-  // Support Ctrl + Wheel zoom right inside the main menu grid
+  // Support Ctrl + Wheel & trackpad pinch zoom right inside the main menu grid
   useEffect(() => {
     const el = scrollContainerRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault();
-        setGridZoom(gridZoom + (e.deltaY < 0 ? 10 : -10));
+        const isDiscrete =
+          e.deltaMode !== 0 ||
+          (Math.abs(e.deltaY) >= 40 && Number.isInteger(e.deltaY));
+        const delta = isDiscrete
+          ? e.deltaY < 0
+            ? 10
+            : -10
+          : Math.round(-e.deltaY * 0.6);
+        if (delta !== 0) {
+          setGridZoom(gridZoom + delta);
+        }
       }
     };
     el.addEventListener("wheel", onWheel, { passive: false });

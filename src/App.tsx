@@ -16,6 +16,8 @@ export default function App() {
   const init = useAppStore((s) => s.init);
   const view = useAppStore((s) => s.view);
   const activeComic = useAppStore((s) => s.activeComic);
+  const gridZoom = useAppStore((s) => s.settings.gridZoom);
+  const setGridZoom = useAppStore((s) => s.setGridZoom);
   const openSingleIssueFile = useAppStore((s) => s.openSingleIssueFile);
   const isLoadingInit = useAppStore((s) => s.isLoadingInit);
 
@@ -25,17 +27,33 @@ export default function App() {
     void init();
   }, [init]);
 
-  // Global Ctrl+O shortcut to open a Single Issue
+  // Global shortcuts: Ctrl+O (open single issue) & Ctrl +/-/0 in main menu grid
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "o") {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const keyLower = e.key.toLowerCase();
+      if (keyLower === "o") {
         e.preventDefault();
         void openSingleIssueFile();
+        return;
+      }
+      // When reader is closed, Ctrl +/-/0 adjusts cover grid zoom cleanly
+      if (!activeComic) {
+        if (e.key === "+" || e.key === "=" || e.code === "Equal" || e.code === "NumpadAdd") {
+          e.preventDefault();
+          setGridZoom(gridZoom + 10);
+        } else if (e.key === "-" || e.key === "_" || e.code === "Minus" || e.code === "NumpadSubtract") {
+          e.preventDefault();
+          setGridZoom(gridZoom - 10);
+        } else if (e.key === "0" || e.code === "Digit0" || e.code === "Numpad0") {
+          e.preventDefault();
+          setGridZoom(100);
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [openSingleIssueFile]);
+  }, [openSingleIssueFile, activeComic, gridZoom, setGridZoom]);
 
   // Native Tauri v2 Drag & Drop for opening standalone comic files
   useEffect(() => {

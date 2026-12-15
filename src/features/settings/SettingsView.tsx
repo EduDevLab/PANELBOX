@@ -7,13 +7,17 @@ import type { FitMode } from "../../types/models";
 import { ACCENT_PRESETS } from "../../utils/theme";
 
 const SHORTCUTS = [
-  { keys: "Ctrl + Wheel", desc: "Zoom in/out (in Reader or Main Menu grid)" },
-  { keys: "← / → or A / D", desc: "Previous / Next page" },
-  { keys: "Space / Shift+Space", desc: "Next / Previous page" },
+  { keys: "Ctrl + Wheel / Trackpad Pinch", desc: "Smooth cursor-anchored zoom (Reader & Main Menu)" },
+  { keys: "Ctrl + + / - / 0", desc: "Zoom in / Zoom out / Reset zoom" },
+  { keys: "j / k or ↓ / ↑", desc: "Scroll down / up inside the current page (Vim)" },
+  { keys: "h / l", desc: "Pan left/right when zoomed, or Previous / Next page (Vim)" },
+  { keys: "Shift + H / L", desc: "Always Previous / Next page (Vim)" },
+  { keys: "Ctrl + d / u", desc: "Half-page scroll down / up (Vim)" },
+  { keys: "gg / G", desc: "Top / First page, or Last page (Vim)" },
+  { keys: "← / → or A / D or Space", desc: "Previous / Next page" },
   { keys: "W / F", desc: "Fit Width / Fit Height" },
-  { keys: "0 / + / -", desc: "Reset zoom / Zoom in / Zoom out" },
   { keys: "C", desc: "Capture & save a specific panel" },
-  { keys: "H", desc: "Toggle reader toolbar visibility" },
+  { keys: "T", desc: "Toggle reader toolbar visibility" },
   { keys: "Ctrl + O", desc: "Open a standalone Single Issue file" },
   { keys: "Esc", desc: "Cancel crop or return to library" },
 ];

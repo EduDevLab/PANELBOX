@@ -19,6 +19,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rusqlite = { version = "0.32", features = ["bundled"] }
 zip = "2"
+unrar = "0.5"
+sevenz-rust = "0.6"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
 walkdir = "2"
 chrono = { version = "0.4", features = ["serde"] }
@@ -43,4 +45,13 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.zip]
+opt-level = 3
+
+[profile.dev.package.unrar]
+opt-level = 3
+
+[profile.dev.package.sevenz-rust]
+opt-level = 3
+
+[profile.dev.package.lzma-rust]
 opt-level = 3
